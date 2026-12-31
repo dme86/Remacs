@@ -605,7 +605,7 @@ fn split_tab_shortcut_leaves_insert_visual_prompt_picker_and_terminal_input_alon
     assert_eq!(editor.mode, Mode::Insert);
     assert_eq!(editor.doc.line()[2], '\t');
     editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), 10);
-    editor.enter_visual();
+    editor.enter_visual(Mode::Visual, 1);
     let selection = editor.selection;
     for key in [
         KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),

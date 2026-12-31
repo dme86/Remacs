@@ -195,6 +195,11 @@ actual character, such as `A`; shifted special keys use names like
 `shift-left`, while Shift+Tab is `backtab`. Availability depends on the
 terminal's keyboard protocol.
 
+Both characterwise (`v`) and linewise (`V`) selections use the `visual` keymap.
+Callbacks receive `context.mode == "visual"` for both. Check `context.visual_line`
+to distinguish whole lines. Bind `visual_line_mode` to another key in Normal
+and Visual mode to toggle linewise selection from either mode.
+
 #### Configurable prefixes
 
 ```lua

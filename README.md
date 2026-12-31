@@ -69,10 +69,10 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Code completion (Insert mode) | Automatic, or **Ctrl+Space**; **↑/↓** choose, **Tab** accept |
 | Language-server manager | **`:mason`** or **`SPC l m`** |
 | Git plugin manager | **`:plugins`** |
-| Visual selection | **`v`**, then **`hjkl`**, **`w`**, **`b`**; **`Esc`** cancels |
-| Yank / delete selection | **`y` / `d`** in VISUAL mode (also copies to OS clipboard) |
+| Select characters / whole lines | **`v` / `V`** (Shift+V), then move the cursor. **`Esc`** cancels |
+| Yank / delete / change / paste over selection | **`y` / `d` / `c` / `p`** in either Visual mode |
 | Delete character / line | **`x` / `dd`** |
-| Yank line / paste | **`yy` / `p`** (system clipboard shared with other apps) |
+| Yank line / paste after / paste before | **`yy` / `p` / `P`** (system clipboard shared with other apps) |
 | Undo / redo | **`u` / `Ctrl+R`** |
 | Open file in a buffer | **`SPC f f`** (or select in tree) |
 | Switch buffers (searchable picker) | **`Ctrl+P`** or **`SPC b b`** |
@@ -156,6 +156,25 @@ in Visual mode extends the selection. Return to a line-jump or scroll origin
 with `Ctrl+O` in Normal mode. Prompts, search fields, the file tree and floating
 terminals retain their own key handling.
 
+## Select whole lines
+
+Press **Shift+V** in Normal mode to select the entire current line. The status
+line shows the selection size, including blank lines. Extend it with `j` / `k`,
+the arrow keys, `gg` (start of file) or `G` (end of file). Press `o` to move
+the other end. Switch between `v` and `V` without losing the anchor. Press the
+active mode key again or `Esc` to cancel.
+
+| Keys | Result |
+| --- | --- |
+| `3Vy` or `V2jy` | Copy the current line and the next two lines |
+| `Vkd` | Cut the current and previous lines |
+| `Vaf` | Select the surrounding function by whole lines in a supported language |
+| `Vjc` | Replace two lines by typing in Insert mode. Press `Esc`, then `u` to undo the whole change |
+| `Vjp` | Replace two lines with the clipboard contents |
+
+After copying or cutting lines, use `p` to put the block below the cursor or
+`P` to put it above. The two paste commands also work after `yy` and `dd`.
+
 ## Search the current buffer
 
 In Normal mode, type `/TODO` or `?TODO` to preview the next or previous hit.
@@ -194,8 +213,8 @@ Remacs shares text with the **desktop clipboard** on macOS and Linux (Wayland/X1
 copy the deleted text as well. Normal-mode `p` reads the current system
 clipboard, so you can copy text in a browser or another app and paste it into
 Remacs. If the clipboard is inaccessible (for example, on a headless machine),
-the internal register continues to work. The existing `yy` → `p` workflow
-retains its **linewise** behavior when the clipboard has not been replaced.
+the internal register continues to work. Remacs preserves **linewise** paste for
+whole lines as long as the clipboard contents still match the register.
 An empty clipboard or one containing only an image inserts nothing; it never
 replays an older yank. The internal register is used when clipboard access fails.
 
