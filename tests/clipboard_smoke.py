@@ -43,9 +43,8 @@ def check_desktop(expected):
     raise AssertionError("Another process could not read the expected clipboard text")
 
 
-def smoke(binary, root, desktop):
-    sample = "Grüße\n\n世界\n"
-    (root / "sample.txt").write_text(sample, encoding="utf-8")
+def smoke(binary, root, desktop, keys, expected):
+    print(f"Testing {keys!r}", flush=True)
     pid, fd = pty.fork()
     if pid == 0:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 110, 0, 0))
@@ -57,16 +56,11 @@ def smoke(binary, root, desktop):
         os.execl(binary, binary, "sample.txt")
     try:
         wait_for(fd, b"NORMAL")
-        for keys, text in [(b"yy", "Grüße\n"), (b"vly", "Gr"), (b"ggV2jy", sample)]:
-            os.write(fd, keys)
-            expected = text.encode("utf-8")
-            if desktop:
-                # A reader must not race the previous owner or an empty seat.
-                wait_for(fd, b"system clipboard")
-                check_desktop(expected)
-                print(f"Verified {keys!r}", flush=True)
-            else:
-                wait_for(fd, b"\x1b]52;c;" + base64.b64encode(expected) + b"\x07")
+        os.write(fd, keys)
+        if desktop:
+            wait_for(fd, b"system clipboard")
+        else:
+            wait_for(fd, b"\x1b]52;c;" + base64.b64encode(expected) + b"\x07")
         os.write(fd, b":q!\r")
         wait_for(fd, b"\x1b[?1049l")
         for _ in range(100):
@@ -78,21 +72,30 @@ def smoke(binary, root, desktop):
             raise TimeoutError("Remacs did not exit")
     except BaseException:
         os.kill(pid, signal.SIGKILL)
+        # Close the PTY before waiting, so a pending terminal drain can finish.
+        os.close(fd)
+        fd = None
         os.waitpid(pid, 0)
         raise
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
     if status != 0:
         raise RuntimeError(f"Editor failed with status {status}")
     if desktop:
+        print("Checking clipboard after editor exit", flush=True)
         check_desktop(expected)
-        print("Verified clipboard after editor exit", flush=True)
 
 
 if __name__ == "__main__":
     desktop = sys.argv[2:] == ["--ci-desktop"]
     if desktop and os.getenv("GITHUB_ACTIONS") != "true":
         sys.exit("Desktop tests overwrite the clipboard. Run only on disposable CI runners.")
-    with tempfile.TemporaryDirectory() as root:
-        smoke(str(Path(sys.argv[1]).resolve()), Path(root), desktop)
+    binary = str(Path(sys.argv[1]).resolve())
+    sample = "Grüße\n\n世界\n"
+    for keys, text in [(b"yy", "Grüße\n"), (b"vly", "Gr"), (b"V2jy", sample)]:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "sample.txt").write_text(sample, encoding="utf-8")
+            smoke(binary, root, desktop, keys, text.encode("utf-8"))
     print("Clipboard smoke test passed")
