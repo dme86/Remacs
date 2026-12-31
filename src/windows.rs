@@ -289,6 +289,7 @@ impl Editor {
 
     fn reset_window_input(&mut self) {
         self.dismiss_completion();
+        self.dismiss_help();
         self.lsp.cancel_navigation();
         self.hover_popup = None;
         self.mode = Mode::Normal;

@@ -212,6 +212,11 @@ same API. It registers named commands such as `save`, `save_all`, `buffer_next`,
 command aliases (`w`, `q`, `bn`, `bd`, and so on). You can invoke these commands
 from your own Lua instead of reproducing native behavior.
 
+The `signature` command requests help for the current call. It is bound to
+`ctrl-k` in Insert mode. For example, add another binding with
+`remacs.keymap.set("insert", "alt-s", "signature")`. The arguments `off` and
+`on` control automatic signature requests for this session.
+
 The `diagnostics` command opens a filtered list for the current buffer.
 `diagnostic_next`, `diagnostic_previous` and `diagnostic_line` navigate or
 display messages from the most recent matching server report.

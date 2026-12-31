@@ -30,6 +30,8 @@ struct Edit {
 #[derive(Clone, Debug)]
 pub struct Item {
     pub label: String,
+    pub raw: Value,
+    pub help: Option<crate::help::Book>,
     pub detail: Option<String>,
     pub filter_text: String,
     pub sort_text: String,
@@ -115,7 +117,15 @@ fn item(value: &Value, defaults: &Value) -> Option<Item> {
     } else {
         Vec::new()
     };
+    // Only unresolved entries need a copy of the server's opaque item.
+    let help = crate::help::completion(value);
     Some(Item {
+        raw: if help.is_none() {
+            value.clone()
+        } else {
+            Value::Null
+        },
+        help,
         filter_text: value["filterText"].as_str().unwrap_or(&label).to_owned(),
         sort_text: value["sortText"].as_str().unwrap_or(&label).to_owned(),
         detail: value["detail"]

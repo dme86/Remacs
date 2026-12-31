@@ -7,6 +7,8 @@ mod document;
 mod editor_lua;
 mod finder_ui;
 mod function_select;
+mod help;
+mod help_ui;
 mod jumps;
 mod lsp;
 mod lsp_plugin;
@@ -191,6 +193,7 @@ struct ScreenCache {
     window_dividers: Vec<bool>,
     finder: FinderCache,
     completion: completion_ui::Cache,
+    help: help_ui::Cache,
     terminal: TerminalPopupCache,
     lines: Vec<Option<PaintedLine>>,
     status: Option<String>,
@@ -301,6 +304,7 @@ struct Editor {
     mason_picker: Option<BufferPicker>,
     plugin_picker: Option<BufferPicker>,
     hover_popup: Option<String>,
+    help: help::State,
     completion_menu: Option<CompletionMenu>,
     completion_pending: Option<PendingCompletion>,
     completion_due: Option<Instant>,
@@ -372,6 +376,7 @@ impl Editor {
             mason_picker: None,
             plugin_picker: None,
             hover_popup: None,
+            help: help::State::default(),
             completion_menu: None,
             completion_pending: None,
             completion_due: None,
@@ -586,6 +591,7 @@ impl Editor {
     fn dismiss_completion(&mut self) {
         self.completion_menu = None;
         self.completion_pending = None;
+        self.help.resolve_due = None;
         self.completion_due = None;
         self.lsp.cancel_completion();
     }
@@ -711,6 +717,7 @@ impl Editor {
             selected: 0,
             incomplete,
         });
+        self.schedule_resolve();
     }
 
     fn accept_completion(&mut self) {
@@ -718,6 +725,7 @@ impl Editor {
             return;
         };
         self.completion_pending = None;
+        self.help.resolve_due = None;
         self.completion_due = None;
         self.lsp.cancel_completion();
         if !self.completion_context_matches(&menu.context) {
@@ -883,9 +891,27 @@ impl Editor {
                         continue;
                     }
                     if let Some(text) = text {
-                        self.hover_popup = Some(text);
+                        self.show_hover_help(&text);
                     } else {
                         self.message = "No hover information at cursor".into();
+                    }
+                }
+                LspEvent::Signature { context, help } => self.receive_signature(context, help),
+                LspEvent::Resolved {
+                    context,
+                    index,
+                    help,
+                } => {
+                    if self.completion_context_matches(&context) {
+                        if let Some(menu) = self
+                            .completion_menu
+                            .as_mut()
+                            .filter(|m| m.context == context && m.selected == index)
+                        {
+                            if let Some(item) = menu.items.get_mut(index) {
+                                item.help = help;
+                            }
+                        }
                     }
                 }
                 LspEvent::Completion {
@@ -909,6 +935,7 @@ impl Editor {
         }
         self.sync_lsp_documents();
         self.poll_completion();
+        self.poll_help();
     }
 
     fn hover_view(&self) -> Option<FinderView> {
@@ -1292,6 +1319,7 @@ impl Editor {
     }
 
     fn activate(&mut self, next: StoredBuffer, index: usize) {
+        self.dismiss_help();
         self.dismiss_completion();
         self.doc = next.doc;
         self.undo = next.undo;
@@ -1788,6 +1816,7 @@ impl Editor {
     /// In Insert mode this is one undoable edit, even with multiline Unicode.
     fn pasted(&mut self, text: &str) {
         let _ = self.lua.cancel_keys();
+        self.dismiss_help();
         self.pasted_inner(text);
         self.sync_lua_events();
     }
@@ -2197,6 +2226,32 @@ impl Editor {
     }
 
     fn key(&mut self, key: KeyEvent, page_height: usize) {
+        if key.modifiers == KeyModifiers::ALT
+            && self.visible_help().is_some()
+            && self.prompt.is_none()
+            && self.buffer_picker.is_none()
+            && self.mason_picker.is_none()
+            && self.plugin_picker.is_none()
+            && !self.tree.as_ref().is_some_and(|t| t.focused)
+            && self
+                .with_lua(10, |_| self.toggleterm.active())
+                .ok()
+                .flatten()
+                .is_none()
+            && self.help_key(key)
+        {
+            return;
+        }
+        let cancel = key.code == KeyCode::Esc
+            || (key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('g'));
+        let hovering = self.help.hover.take().is_some();
+        if cancel {
+            self.dismiss_help();
+            self.lsp.cancel_navigation();
+            if hovering {
+                return;
+            }
+        }
         if self
             .completion_menu
             .as_ref()
@@ -2222,16 +2277,21 @@ impl Editor {
                     match key.code {
                         KeyCode::Tab => {
                             self.accept_completion();
+                            self.schedule_signature(
+                                self.doc.line()[..self.doc.col].last() == Some(&'('),
+                            );
                             self.sync_lua_events();
                             return;
                         }
                         KeyCode::Down => {
                             menu.selected = (menu.selected + 1) % menu.items.len();
+                            self.schedule_resolve();
                             return;
                         }
                         KeyCode::Up | KeyCode::BackTab => {
                             menu.selected =
                                 (menu.selected + menu.items.len() - 1) % menu.items.len();
+                            self.schedule_resolve();
                             return;
                         }
                         _ => {}
@@ -2264,8 +2324,23 @@ impl Editor {
             self.doc.col,
             self.mode,
         );
-        let cancel = key.code == KeyCode::Esc
-            || (key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('g'));
+        if before != after {
+            if before.0 == after.0 && before.5 == Mode::Insert && after.5 == Mode::Insert && !cancel
+            {
+                let trigger =
+                    before.2 != after.2 && matches!(key.code, KeyCode::Char('(' | ',' | ')'));
+                self.schedule_signature(trigger);
+            } else {
+                self.dismiss_help();
+            }
+        } else if self.prompt.is_some()
+            || self.buffer_picker.is_some()
+            || self.plugin_picker.is_some()
+            || self.mason_picker.is_some()
+            || self.tree.as_ref().is_some_and(|t| t.focused)
+        {
+            self.dismiss_help();
+        }
         if before != after || !self.completion_eligible() || cancel {
             self.dismiss_completion();
             let typing = matches!(
@@ -2655,29 +2730,27 @@ impl Editor {
             }
         }
 
-        let completion_rect =
-            if finder_rect.is_none() && popup_rect.is_none() && self.completion_eligible() {
-                self.completion_menu.as_ref().and_then(|menu| {
-                    completion_ui::rect_for(
-                        pane_width as u16,
-                        pane_height,
-                        (
-                            gutter_width
-                                + visual_column(&self.doc.line()[..self.doc.col])
-                                    .saturating_sub(self.scroll_col),
-                            self.doc.row.saturating_sub(self.scroll_row),
-                        ),
-                        &menu.labels,
-                    )
+        let local_cursor = (
+            gutter_width
+                + visual_column(&self.doc.line()[..self.doc.col]).saturating_sub(self.scroll_col),
+            self.doc.row.saturating_sub(self.scroll_row),
+        );
+        let screen_cursor = (pane_x + local_cursor.0, pane_y + local_cursor.1);
+        let completion_rect = if finder_rect.is_none()
+            && popup_rect.is_none()
+            && self.completion_eligible()
+        {
+            self.completion_menu.as_ref().and_then(|menu| {
+                completion_ui::rect_for(pane_width as u16, pane_height, local_cursor, &menu.labels)
                     .map(|mut rect| {
                         rect.x += pane_x as u16;
                         rect.y += pane_y as u16;
                         rect
                     })
-                })
-            } else {
-                None
-            };
+            })
+        } else {
+            None
+        };
         // Never let Tab accept a suggestion that the terminal cannot show.
         if completion_rect.is_none() && self.completion_menu.is_some() {
             self.dismiss_completion();
@@ -2699,6 +2772,25 @@ impl Editor {
                 }
             }
         }
+
+        let mut help_cache = std::mem::take(&mut self.screen.help);
+        let book = if finder_rect.is_none() && popup_rect.is_none() && self.prompt.is_none() {
+            self.visible_help()
+        } else {
+            None
+        };
+        if let Some(old) = help_cache.prepare(book, *active_rect, screen_cursor, completion_rect) {
+            for y in old.y as usize..old.y as usize + old.height {
+                if let Some(line) = self.screen.lines.get_mut(y) {
+                    *line = None;
+                }
+                self.screen.window_render.invalidate_rows(y, 1);
+                self.screen
+                    .completion
+                    .invalidate_underpaint(old.x as usize, y, old.width);
+            }
+        }
+        self.screen.help = help_cache;
 
         let mut selected_tree_row = 0;
         let mut search_cursor: Option<usize> = None;
@@ -2815,6 +2907,7 @@ impl Editor {
             if !paint_text && !gutter_changed {
                 continue;
             }
+            self.screen.help.invalidate_row(y);
             if gutter_width > 0 && (paint_text || gutter_changed) {
                 queue!(
                     output,
@@ -3072,6 +3165,12 @@ impl Editor {
                     } else { "" };
                     format!("COMPLETE  ↑↓ Choose · Tab Accept · Ctrl+G Dismiss · Enter Newline{more}")
                 }
+                None if self.visible_help().is_some() => {
+                    let overloads = if self.visible_help().is_some_and(|book| book.pages.len() > 1) {
+                        " · Alt+[ / Alt+] Overloads"
+                    } else { "" };
+                    format!("HELP  Alt+↑↓ Scroll{overloads} · Ctrl+G Dismiss")
+                }
                 None if self.tree.as_ref().is_some_and(|tree| tree.focused) =>
                     "TREE  / or f Find  j/k Move  l/Enter Open  . Hidden  r Refresh  Tab/Esc Editor  q Close".into(),
                 None => match self.sequence {
@@ -3094,6 +3193,8 @@ impl Editor {
                 .completion
                 .paint(output, rect, &menu.labels, menu.selected)?;
         }
+
+        self.screen.help.paint(output)?;
 
         // Overlay the fully visible fzf-style picker after the normal editor
         // and sidebar have painted; only changed popup rows are output.
@@ -3176,13 +3277,7 @@ impl Editor {
                     selected_tree_row as u16
                 },
             ),
-            None => (
-                pane_x
-                    + gutter_width
-                    + visual_column(&self.doc.line()[..self.doc.col])
-                        .saturating_sub(self.scroll_col),
-                (pane_y + self.doc.row.saturating_sub(self.scroll_row)) as u16,
-            ),
+            None => (screen_cursor.0, screen_cursor.1 as u16),
         };
         if cols > 0 && rows > 0 {
             queue!(
@@ -3537,6 +3632,9 @@ fn main() -> io::Result<()> {
         let delay = if !editor.terminals.is_empty()
             || editor.completion_due.is_some()
             || editor.completion_pending.is_some()
+            || editor.help.pending.is_some()
+            || editor.help.due.is_some()
+            || editor.help.resolve_due.is_some()
         {
             Duration::from_millis(24)
         } else {

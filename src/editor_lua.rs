@@ -221,6 +221,7 @@ impl Editor {
         self.lsp_document_versions = None;
         self.lsp_present.clear();
         self.hover_popup = None;
+        self.dismiss_help();
         self.dismiss_completion();
     }
 
@@ -488,6 +489,9 @@ impl Editor {
             "window_equalize" => self.window_equalize(),
             "tree.toggle" | "tree_toggle" => self.toggle_tree(),
             "terminal" | "terminal.toggle" => self.toggle_terminal(&args.get::<String>("kind")?),
+            "signature" => {
+                self.signature_action(&args.get::<Option<String>>("args")?.unwrap_or_default())
+            }
             "lsp" => self.lsp_action(&args.get::<String>("action")?),
             "lsp.definition" => self.lsp_action("definition"),
             "lsp.hover" => self.lsp_action("hover"),

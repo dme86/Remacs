@@ -221,6 +221,8 @@ pub fn write_frame(writer: &mut impl Write, message: &Value) -> io::Result<()> {
 pub enum RequestKind {
     Definition,
     Hover,
+    Signature,
+    Resolve(usize),
     Completion,
 }
 
@@ -233,6 +235,15 @@ pub struct Target {
 }
 
 pub enum Event {
+    Signature {
+        context: crate::CompletionContext,
+        help: Option<crate::help::Book>,
+    },
+    Resolved {
+        context: crate::CompletionContext,
+        index: usize,
+        help: Option<crate::help::Book>,
+    },
     Definition {
         origin: PathBuf,
         revision: u64,
@@ -363,16 +374,29 @@ struct Requested {
     sent_at: Option<Instant>,
 }
 
+impl Requested {
+    fn context(&self) -> crate::CompletionContext {
+        crate::CompletionContext {
+            origin: self.origin.clone(),
+            revision: self.revision,
+            cursor: (self.row, self.character),
+        }
+    }
+}
+
 struct Server {
     child: Child,
     writer: SyncSender<Value>,
     reader: Receiver<io::Result<Value>>,
     ready: bool,
     started_at: Instant,
+    initialized_at: Option<Instant>,
     initialization_failed: bool,
     sync_kind: u8,
     save_text: Option<bool>,
     completion_supported: bool,
+    resolve_supported: bool,
+    signature_supported: bool,
     encoding: Encoding,
     documents: HashMap<PathBuf, Synced>,
     deferred: Vec<Requested>,
@@ -445,10 +469,13 @@ impl Server {
             reader,
             ready: false,
             started_at: Instant::now(),
+            initialized_at: None,
             initialization_failed: false,
             sync_kind: 2,
             save_text: None,
             completion_supported: false,
+            signature_supported: false,
+            resolve_supported: false,
             encoding: Encoding::Utf16,
             documents: HashMap::new(),
             deferred: Vec::new(),
@@ -472,9 +499,18 @@ impl Server {
                         "publishDiagnostics": {"versionSupport": true},
                         "definition": {"linkSupport": true},
                         "hover": {"contentFormat": ["markdown", "plaintext"]},
+                        "signatureHelp": {
+                            "signatureInformation": {
+                                "documentationFormat": ["markdown", "plaintext"],
+                                "parameterInformation": {"labelOffsetSupport": true},
+                                "activeParameterSupport": true
+                            }
+                        },
                         "completion": {
                             "contextSupport": true,
                             "completionItem": {
+                                "documentationFormat": ["markdown", "plaintext"],
+                                "resolveSupport": {"properties": ["documentation", "detail"]},
                                 "snippetSupport": false,
                                 "insertReplaceSupport": true
                             },
@@ -576,7 +612,7 @@ impl Server {
     fn expire_requests(&mut self) -> bool {
         let now = Instant::now();
         let expired = self.waiting.values().any(|request| {
-            request.kind != RequestKind::Completion
+            matches!(request.kind, RequestKind::Definition | RequestKind::Hover)
                 && request
                     .sent_at
                     .is_some_and(|sent| now.duration_since(sent) >= REQUEST_TIMEOUT)
@@ -635,6 +671,21 @@ impl Server {
             }
             let cap = &message["result"]["capabilities"];
             self.encoding = Encoding::from_server(cap);
+            self.resolve_supported = cap["completionProvider"]["resolveProvider"] == true;
+            self.signature_supported = cap["signatureHelpProvider"].is_object();
+            if !self.signature_supported {
+                self.deferred.retain(|req| {
+                    if req.kind == RequestKind::Signature {
+                        events.push(Event::Signature {
+                            context: req.context(),
+                            help: None,
+                        });
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
             self.save_text = match &cap["textDocumentSync"]["save"] {
                 Value::Bool(true) => Some(false),
                 Value::Object(options) => Some(
@@ -662,6 +713,7 @@ impl Server {
                 return events;
             }
             self.ready = true;
+            self.initialized_at = Some(Instant::now());
             if !self.completion_supported {
                 // Requests made during startup still complete once, even
                 // when this server does not implement completion.
@@ -680,6 +732,37 @@ impl Server {
             return events;
         };
         let result = &message["result"];
+        // LuaLS can return null while it loads the workspace after initialized.
+        // Retry only during startup. Edits and cancellations discard this request.
+        if matches!(
+            request.kind,
+            RequestKind::Completion | RequestKind::Signature
+        ) && result.is_null()
+            && message.get("error").is_none()
+            && request.attempts < 4
+            && self
+                .initialized_at
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+        {
+            self.defer_retry(request);
+            return events;
+        }
+        match request.kind {
+            RequestKind::Signature => {
+                return vec![Event::Signature {
+                    context: request.context(),
+                    help: crate::help::signatures(result),
+                }]
+            }
+            RequestKind::Resolve(index) => {
+                return vec![Event::Resolved {
+                    context: request.context(),
+                    index,
+                    help: crate::help::completion(result),
+                }]
+            }
+            _ => {}
+        }
         if request.kind == RequestKind::Completion {
             // Completion is invoked often while typing. Empty results and
             // transient cancellation/content-modified errors are final for
@@ -740,7 +823,7 @@ impl Server {
                 cursor,
                 text: hover,
             }),
-            RequestKind::Completion => unreachable!("completion responses handled above"),
+            _ => unreachable!("typing responses handled above"),
         }
         events
     }
@@ -870,6 +953,8 @@ impl Server {
             let method = match request.kind {
                 RequestKind::Definition => "textDocument/definition",
                 RequestKind::Hover => "textDocument/hover",
+                RequestKind::Signature => "textDocument/signatureHelp",
+                RequestKind::Resolve(_) => unreachable!("resolve is sent directly"),
                 RequestKind::Completion => "textDocument/completion",
             };
             let mut payload = json!({
@@ -925,10 +1010,62 @@ impl Manager {
         self.saves.insert(absolute(path), revision);
     }
 
+    // Resolve only the highlighted suggestion. This is a read-only request:
+    // accepting a completion always uses the original, version-checked edits.
+    pub fn resolve(&mut self, context: &crate::CompletionContext, index: usize, item: &Value) {
+        for server in self.servers.values_mut() {
+            if !server.resolve_supported
+                || !server
+                    .documents
+                    .get(&context.origin)
+                    .is_some_and(|doc| doc.revision == context.revision)
+            {
+                continue;
+            }
+            server.cancel_requests(|r| matches!(r.kind, RequestKind::Resolve(_)));
+            if server.waiting.len() >= MAX_PENDING_REQUESTS {
+                return;
+            }
+            server.next_id += 1;
+            let id = server.next_id;
+            let payload = json!({
+                "jsonrpc":"2.0", "id":id,
+                "method":"completionItem/resolve", "params":item
+            });
+            if server.send(payload).is_ok() {
+                server.waiting.insert(
+                    id,
+                    Requested {
+                        origin: context.origin.clone(),
+                        revision: context.revision,
+                        kind: RequestKind::Resolve(index),
+                        row: context.cursor.0,
+                        character: context.cursor.1,
+                        attempts: 1,
+                        retry_after: None,
+                        sent_at: Some(Instant::now()),
+                    },
+                );
+            }
+            return;
+        }
+    }
+
+    pub fn cancel_signature(&mut self) {
+        for server in self.servers.values_mut() {
+            server.cancel_requests(|r| r.kind == RequestKind::Signature);
+        }
+    }
+
     /// Dismiss completion without disturbing navigation/hover operations.
     pub fn cancel_completion(&mut self) {
         for server in self.servers.values_mut() {
-            server.cancel_requests(|request| request.kind == RequestKind::Completion);
+            server.cancel_requests(|request| {
+                matches!(
+                    request.kind,
+                    RequestKind::Completion | RequestKind::Resolve(_)
+                )
+            });
         }
     }
 
@@ -936,7 +1073,12 @@ impl Manager {
     /// changes cancel that work without restarting servers or closing documents.
     pub fn cancel_navigation(&mut self) {
         for server in self.servers.values_mut() {
-            server.cancel_requests(|request| request.kind != RequestKind::Completion);
+            server.cancel_requests(|request| {
+                matches!(
+                    request.kind,
+                    RequestKind::Definition | RequestKind::Hover | RequestKind::Signature
+                )
+            });
         }
     }
 
@@ -1024,6 +1166,9 @@ impl Manager {
         let Some(server) = self.ensure(config)? else {
             return Ok(false);
         };
+        if kind == RequestKind::Signature && server.ready && !server.signature_supported {
+            return Ok(false);
+        }
         if kind == RequestKind::Completion && server.ready && !server.completion_supported {
             return Ok(false);
         }
@@ -1206,10 +1351,13 @@ mod tests {
                 reader,
                 ready: true,
                 started_at: Instant::now(),
+                initialized_at: None,
                 initialization_failed: false,
                 sync_kind: 2,
                 save_text: None,
                 completion_supported: true,
+                resolve_supported: false,
+                signature_supported: false,
                 encoding: Encoding::Utf16,
                 documents: HashMap::new(),
                 deferred: Vec::new(),
@@ -1290,7 +1438,7 @@ mod tests {
     }
 
     #[test]
-    fn completion_responses_preserve_context_and_empty_results_do_not_retry() {
+    fn completion_after_startup_preserves_context_without_retrying_empty_results() {
         for result in [
             Value::Null,
             json!([]),

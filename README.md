@@ -58,7 +58,9 @@ shows incomplete sequences.
 | Select function (Tree-sitter) | **`vaf`** or **`SPC v f`** |
 | Diagnostics list / current line | **`SPC l d`** or **`:diagnostics`** / **`gl`** |
 | Next / previous diagnostic | **`]d`** / **`[d`** |
-| LSP definition and hover (rust-analyzer) | **`gd`** and **`K`** |
+| LSP definition and hover | **`gd`** and **`K`** |
+| Function signature and argument help | Automatic in calls, **Ctrl+K** in Insert mode or **`:signature`** |
+| Scroll documentation / cycle overloads | **Alt+↑/↓** / **Alt+[** and **Alt+]** |
 | Code completion (Insert mode) | Automatic, or **Ctrl+Space**; **↑/↓** choose, **Tab** accept |
 | Language-server manager | **`:mason`** or **`SPC l m`** |
 | Git plugin manager | **`:plugins`** |
@@ -338,7 +340,32 @@ rustup component add rust-analyzer rust-src
 Open a Rust project and run `remacs src/main.rs`. The server starts in the
 background, initializes, opens the current file and processes changes without
 blocking the editor. `gd` works across files and reuses already-open buffers.
-`K` displays Markdown text in the existing centered Remacs popup.
+`K` opens documentation next to the cursor in the focused window.
+
+### Function help
+
+In a Lua file with LuaLS installed, try typing `requ`. Highlight `require` in
+the completion list and pause briefly. The documentation panel shows the
+signature, return values, description and manual link supplied by LuaLS.
+Press Tab to insert the name, then type `(` to see which argument goes next.
+No extra Remacs plugin is needed.
+
+- Remacs requests signature help on `(` and `,` and refreshes it as you edit.
+  The active parameter is highlighted. Closing a nested call can restore the
+  outer signature. **Ctrl+K** in Insert mode or **`:signature`** in Normal mode
+  requests help at the current position.
+- **Alt+↑/↓** scrolls three lines at a time. **Alt+[** and **Alt+]** switch
+  overloads. **Ctrl+G** dismisses help without leaving Insert mode.
+- **`:signature off`** disables automatic argument hints for the session.
+  **`:signature on`** enables them again. Manual help remains available.
+- Content depends on the language server. Standalone HTTP(S) links show their
+  address and are clickable in terminals with OSC 8 support. Links never
+  open automatically.
+
+The panel fits inside the active split and leaves the cursor and completion
+list visible. When space is tight it may be hidden. Remacs requests missing
+documentation only for the selected suggestion after a short pause and
+ignores late replies after changes to the selection, cursor or buffer.
 
 ### Diagnostics
 
@@ -373,7 +400,8 @@ While a server is still indexing, Ctrl+Space can request a fresh list.
 
 This first version supports plain-text completion and handles common snippet
 placeholders defensively, but does not advertise full snippet support or offer
-linked placeholder navigation, item-resolution requests or completion commands.
+linked placeholder navigation or completion commands. Resolved documentation
+never changes the edits applied by Tab.
 
 **Memory/CPU design:** One rust-analyzer process is shared by all open Rust
 buffers within a workspace. Remacs uses document revision numbers so ordinary
@@ -677,7 +705,7 @@ The embedded grammars have their own third-party licenses; see
 modes, basic motions, search and replace, line yank/delete/paste, snapshot-based undo/redo,
 Doom-inspired leader shortcuts, hybrid relative line numbers, current-line highlighting,
 built-in syntax highlighting, multiple buffers, nested split windows, persistent jumps and marks,
-native clipboard integration, asynchronous LSP diagnostics/definition/hover/completion, a Lua server
+native clipboard integration, asynchronous LSP diagnostics, definition, hover, signature help and completion, a Lua server
 manager, a file finder, floating terminals, status line, and minibuffer.
 
 **Not yet included:** LSP refactoring, tabs, mouse support or menus. This release is not
@@ -689,6 +717,7 @@ some complex Unicode grapheme clusters and control sequences need more work.
 ```sh
 ./dev                                  # format check, Clippy and tests
 ./dev test --locked search::           # one group of tests
+./dev test --locked actual_lua_ls -- --ignored  # requires lua-language-server
 ./dev run --locked -- README.md        # try the editor
 ./dev install --locked --path .        # keep the installed executable only
 ```

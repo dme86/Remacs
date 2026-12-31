@@ -16,6 +16,11 @@ local function bind(mode, keys, name)
   remacs.keymap.set(mode, keys, name)
 end
 
+remacs.commands.add("signature", function(args)
+  remacs.core("signature", { args = args })
+end)
+bind("insert", "ctrl-k", "signature")
+
 remacs.commands.add("plugins", function(args)
   remacs.core("plugins", { args = args })
 end)
