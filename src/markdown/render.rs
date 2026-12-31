@@ -1,5 +1,6 @@
 //! Convert CommonMark events to cell-bounded, source-mapped terminal rows.
 use super::*;
+mod picture;
 mod table;
 use crossterm::style::{Attribute, ContentStyle, Stylize};
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Parser, Tag, TagEnd};
@@ -9,6 +10,7 @@ pub(super) struct Line {
     pub source: usize,
     pub width: usize,
     pub decoration: bool,
+    pub picture: Option<std::rc::Rc<graphics::Strip>>,
     runs: Vec<(ContentStyle, String)>,
 }
 
@@ -160,7 +162,18 @@ impl Writer {
     }
 }
 
-pub(super) fn parse(text: &str, width: usize) -> Vec<Line> {
+#[cfg(test)]
+fn parse(text: &str, width: usize) -> Vec<Line> {
+    with_images(text, width, &mut graphics::Graphics::default())
+}
+
+pub(super) fn with_images(
+    text: &str,
+    width: usize,
+    graphics: &mut graphics::Graphics,
+) -> Vec<Line> {
+    let mut html_picture = picture::Html::default();
+    let mut skip_alt = 0usize;
     let breaks: Vec<_> = text.match_indices('\n').map(|(i, _)| i).collect();
     let mut out = Writer {
         width,
@@ -173,6 +186,14 @@ pub(super) fn parse(text: &str, width: usize) -> Vec<Line> {
     let mut table = table::Table::default();
     let mut in_table = false;
     for (event, span) in Parser::new_ext(text, options()).into_offset_iter() {
+        if skip_alt > 0 {
+            match event {
+                Event::Start(_) => skip_alt += 1,
+                Event::End(_) => skip_alt -= 1,
+                _ => {}
+            }
+            continue;
+        }
         let row = breaks.partition_point(|offset| *offset < span.start);
         if in_table {
             match event {
@@ -204,6 +225,12 @@ pub(super) fn parse(text: &str, width: usize) -> Vec<Line> {
                     out.finish();
                     in_table = true;
                     continue;
+                }
+                if let Tag::Image { dest_url, .. } = &tag {
+                    if out.draw_picture(graphics, row, dest_url, None) {
+                        skip_alt = 1;
+                        continue;
+                    }
                 }
                 styles.push(style);
                 match tag {
@@ -309,7 +336,9 @@ pub(super) fn parse(text: &str, width: usize) -> Vec<Line> {
                 }
             }
             Event::Text(text) => out.write(row, style, &text),
-            Event::Html(text) | Event::InlineHtml(text) => out.write(row, style.dark_grey(), &text),
+            Event::Html(text) | Event::InlineHtml(text) => {
+                html_picture.write(&mut out, graphics, row, style, &text)
+            }
             Event::Code(text) => out.write(row, style.yellow(), &text),
             Event::SoftBreak | Event::HardBreak => out.finish(),
             Event::TaskListMarker(done) => out.write(

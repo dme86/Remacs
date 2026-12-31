@@ -256,11 +256,36 @@ source cursor resumes automatic scrolling. Open LSP documentation takes
 priority for the Alt shortcuts.
 
 Remacs renders headings, emphasis, links, lists, task boxes, block quotes,
-code blocks and tables directly in the terminal. Images appear as alternative
-text and a destination. HTML stays literal. The terminal preview runs entirely
-in memory. Heading levels use distinct rules, colors and emphasis within the
+code blocks, local images and tables directly in the terminal. The terminal
+preview runs in memory and needs no browser or image conversion tools.
+Heading levels use distinct rules, colors and emphasis within the
 terminal's fixed-size cells. Tables respect column alignment and wrap long
 values inside cells. In very narrow panes each value gets its column label.
+
+### Images in the terminal
+
+Open this README and run `:md` to see the logo. Remacs supports Markdown
+images like `![Icon](assets/remacs-icon.svg)`, HTML `<img>` tags and
+`<picture>` with light and dark sources. Use `:md light` or `:md dark` to
+choose the matching source for your terminal. Images scale with the pane.
+
+| Command | Image display |
+| --- | --- |
+| `:md images` | Show the current mode |
+| `:md images auto` | Detect Kitty or Ghostty, iTerm2 or WezTerm. Use colored half blocks elsewhere, including inside tmux and screen |
+| `:md images blocks` | Force colored text cells if native graphics look wrong |
+| `:md images kitty` / `:md images iterm` | Force a supported graphics protocol |
+| `:md images off` | Show alternative text |
+
+Set `REMACS_IMAGES` to `auto`, `blocks`, `kitty`, `iterm` or `off` to set the
+startup preference. Supported formats are PNG, JPEG, GIF, WebP and SVG.
+The terminal shows a static frame. SVGs work best with text converted to
+paths. Embedded files and external resources in SVGs are disabled.
+
+Both previews resolve images relative to the named Markdown file. Paths
+must stay within its folder or subfolders. Remote URLs, missing files and
+unsupported images fall back to text. The previews limit local image data
+to 12 MiB per file and 32 MiB in total per preview.
 
 ### Browser preview
 
@@ -277,9 +302,12 @@ last rendered page can remain visible in an open tab after disconnecting.
 
 The browser option starts a read-only server on `127.0.0.1` with a random
 per-session URL. Anyone with local access and that URL can read the preview.
-Remacs writes no preview files and loads no external assets. Source HTML
-is escaped, links are inert and images use their alt text. Opening the tab
-uses `open` on macOS and `xdg-open` on Linux.
+Remacs writes no preview files and loads no external assets. Only referenced
+local images are served. Click an image or focus it and press Enter to
+enlarge it. Press Esc to return. The preview recognizes a small set of README
+tags for images, headings, centered paragraphs and emphasis. Other HTML is
+escaped and links stay inert. Opening the tab uses `open` on macOS and
+`xdg-open` on Linux.
 
 ## Search the current buffer
 

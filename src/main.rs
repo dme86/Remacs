@@ -200,6 +200,7 @@ impl Register {
 #[derive(Default)]
 struct ScreenCache {
     preview: Vec<Vec<u8>>,
+    kitty_rows: HashSet<usize>,
     bufferline: Option<String>,
     size: Option<(u16, u16)>,
     origin: Option<(usize, usize)>,
@@ -2857,6 +2858,7 @@ impl Editor {
         let syntax_invalid = self.syntax.refresh(&mut self.doc);
         if cols == 0 || rows == 0 {
             self.dismiss_completion();
+            self.screen.clear_graphics(output)?;
             self.screen = ScreenCache::default();
             return Ok(());
         }
@@ -2911,6 +2913,7 @@ impl Editor {
             queue!(output, ResetColor, MoveTo(0, 0), Clear(ClearType::All))?;
             let mut window_render = std::mem::take(&mut self.screen.window_render);
             window_render.invalidate_all();
+            self.screen.clear_graphics(output)?;
             self.screen = ScreenCache::default();
             self.screen.window_render = window_render;
         }
@@ -3445,7 +3448,7 @@ impl Editor {
             }
         }
         if let Some(rect) = preview {
-            self.paint_markdown(output, rect)?;
+            self.paint_markdown(output, rect, finder_rect.is_some() || popup_rect.is_some())?;
         }
         if show_buffers {
             self.paint_bufferline(output, width, rows - 1)?;
@@ -4031,6 +4034,7 @@ fn main() -> io::Result<()> {
             }
         }
     }
+    editor.screen.clear_graphics(&mut stdout)?;
     editor.emit_lua("editor_exit", |_| Ok(()));
     editor.drain_lua_actions();
     Ok(())

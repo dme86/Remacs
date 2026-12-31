@@ -42,6 +42,12 @@ li::marker, .link { color: var(--accent) }
 li:has(> input[type=checkbox]) { list-style: none }
 .link { text-decoration: underline; text-underline-offset: .15em }
 .image { color: var(--soft); font-style: italic }
+.center { text-align: center }
+.center:has(picture, img) + h1.center { margin-top: .5em }
+main img { max-width: 100%; height: auto; vertical-align: middle; cursor: zoom-in }
+dialog { background: var(--paper); border: none; padding: 1rem; border-radius: .6rem; cursor: zoom-out }
+dialog::backdrop { background: #07090dba }
+dialog img { display: block; max-width: 90vw; max-height: 85vh; object-fit: contain }
 code { font: .9em/1.55 ui-monospace, monospace; background: var(--wash); border-radius: .3em; padding: .12em .32em }
 pre { background: var(--wash); border-radius: .6em; padding: 1.1em 1.35em; overflow: auto }
 pre code { padding: 0 }
@@ -60,8 +66,26 @@ tbody tr:hover { background: var(--wash) }
 <header><nav><strong>Remacs</strong><output>Connecting</output>
 <label><input type="checkbox" checked> Follow cursor</label></nav></header>
 <main></main>
+<dialog aria-label="Image preview"><img alt=""></dialog>
 <script nonce="__NONCE__">
 const main = document.querySelector('main'), follow = document.querySelector('input'), statusLine = document.querySelector('output');
+const zoom = document.querySelector('dialog'), full = zoom.querySelector('img');
+function enlarge(img) {
+  full.src = img.currentSrc || img.src;
+  full.alt = img.alt;
+  zoom.showModal();
+}
+main.addEventListener('click', e => {
+  if (e.target.matches('img')) enlarge(e.target);
+});
+main.addEventListener('keydown', e => {
+  if (e.target.matches('img') && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    enlarge(e.target);
+  }
+});
+zoom.onclick = () => zoom.close();
+zoom.onclose = () => full.removeAttribute('src');
 let failures = 0, revision = -1, row = -1, rows = [], blocks = [];
 function focusLine() {
   let index = 0;
@@ -82,6 +106,11 @@ async function sync() {
     if (data.html !== undefined) {
       const positions = Array.from(main.querySelectorAll('.grid, pre'), e => e.scrollLeft);
       main.innerHTML = data.html;
+      for (const img of main.querySelectorAll('img')) {
+        img.tabIndex = 0;
+        img.setAttribute('role','button');
+        img.setAttribute('aria-label', 'Enlarge ' + (img.alt || 'image'));
+      }
       for (const table of main.querySelectorAll('table')) {
         const grid = document.createElement('div');
         grid.className = 'grid';

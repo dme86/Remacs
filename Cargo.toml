@@ -53,6 +53,12 @@ url = "2.5"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 getrandom = "0.4"
 unicode-segmentation = "1"
+percent-encoding = "2"
+quick-xml = "0.42"
+
+# Render local pictures without external viewers, network access or font discovery.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+resvg = { version = "0.47", default-features = false }
 
 # Avoid keeping incremental object graphs for each checkout and test binary.
 [profile.dev]
