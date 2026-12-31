@@ -61,7 +61,10 @@ def smoke(binary, root, desktop):
             os.write(fd, keys)
             expected = text.encode("utf-8")
             if desktop:
+                # A reader must not race the previous owner or an empty seat.
+                wait_for(fd, b"system clipboard")
                 check_desktop(expected)
+                print(f"Verified {keys!r}", flush=True)
             else:
                 wait_for(fd, b"\x1b]52;c;" + base64.b64encode(expected) + b"\x07")
         os.write(fd, b":q!\r")
@@ -83,6 +86,7 @@ def smoke(binary, root, desktop):
         raise RuntimeError(f"Editor failed with status {status}")
     if desktop:
         check_desktop(expected)
+        print("Verified clipboard after editor exit", flush=True)
 
 
 if __name__ == "__main__":
