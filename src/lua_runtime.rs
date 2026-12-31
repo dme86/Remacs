@@ -443,6 +443,27 @@ impl LuaRuntime {
             .unwrap_or_default()
     }
 
+    pub fn key_hint(&self) -> String {
+        self.api()
+            .and_then(|api| api.get("_key_hint"))
+            .unwrap_or_default()
+    }
+
+    pub fn leader_label(&self) -> String {
+        self.reset_budget();
+        let key = self
+            .api()
+            .and_then(|api| api.get::<Table>("keymap"))
+            .and_then(|map| map.get::<Function>("leader"))
+            .and_then(|leader| leader.call::<String>(()))
+            .unwrap_or_else(|_| "space".into());
+        if key == "space" {
+            "SPC".into()
+        } else {
+            key
+        }
+    }
+
     pub fn cancel_keys(&self) -> mlua::Result<()> {
         self.api()?.get::<Function>("_cancel_keys")?.call(())
     }
@@ -938,6 +959,95 @@ mod tests {
             "other file.md"
         );
         assert!(!runtime.execute("missing-command", "").unwrap());
+    }
+
+    #[test]
+    fn leader_resolves_plugin_and_user_keys_and_keeps_literal_overrides() {
+        let dir = TestDir::new();
+        let rt = dir.runtime();
+        rt.eval(
+            r#"
+          remacs.keymap.set("normal", "<leader> z", "save_all")
+          remacs.keymap.set("normal", "space f s", "undo")
+          remacs.keymap.set_leader(",")
+          remacs.keymap.set("normal", ", f s", "redo")
+          remacs.keymap.del("normal", "<leader> b d")
+        "#,
+        )
+        .unwrap();
+        for module in ["defaults", "mason", "toggleterm", "tree"] {
+            rt.reload(module).unwrap();
+        }
+        rt.eval(
+            r#"
+          local mappings = remacs.keymap.list()
+          assert(mappings["normal:, f t"] == "remacs.tree")
+          assert(mappings["normal:, l m"] == "remacs.mason")
+          assert(mappings["normal:, g"] == "remacs.toggleterm")
+          assert(mappings["normal:, b d"] == nil)
+          assert(not mappings["normal:space g"])
+          assert(require("remacs.toggleterm").binding(", t") == "shell")
+        "#,
+        )
+        .unwrap();
+        for (sequence, expected) in [
+            ("space f s", "undo"),
+            (", f s", "redo"),
+            (", z", "save_all"),
+            (", f t", "tree_toggle"),
+            (", w v", "window_split"),
+            (", l d", "diagnostics"),
+        ] {
+            for key in sequence.split_whitespace() {
+                assert!(rt.dispatch_key("normal", key).unwrap());
+            }
+            assert_eq!(action_name(&rt), expected);
+        }
+        rt.dispatch_key("normal", ",").unwrap();
+        assert!(rt.key_pending());
+        rt.eval("remacs.keymap.set_leader('F6')").unwrap();
+        assert!(!rt.key_pending());
+        // The literal override stays on comma. Only the template follows F6.
+        assert!(!rt.has_key("normal", ", z").unwrap());
+        assert!(rt.has_key("normal", ", f s").unwrap());
+        assert!(rt.has_key("normal", "f6 z").unwrap());
+        assert!(rt.has_key("normal", "f6").unwrap());
+        assert!(!rt.has_key("insert", "f6").unwrap());
+    }
+
+    #[test]
+    fn key_settings_reload_atomically_and_reject_unreachable_leaders() {
+        let dir = TestDir::new();
+        let rt = dir.runtime();
+        let config = dir.0.join("init.lua");
+        fs::write(
+            &config,
+            "remacs.keymap.set_leader(';') remacs.keymap.set_winmod('ctrl-alt')",
+        )
+        .unwrap();
+        rt.load_config().unwrap();
+        assert!(rt.has_key("normal", ";").unwrap());
+        assert!(!rt.has_key("normal", "space").unwrap());
+        assert!(rt.has_key("normal", "ctrl-alt-h").unwrap());
+        for key in [
+            "i", "esc", "ctrl-g", "tab", "m", "1", "f25", "a b", "nonsense",
+        ] {
+            assert!(rt.execute("leader", key).is_err(), "{key}");
+            assert_eq!(rt.leader_label(), ";");
+        }
+        fs::write(
+            &config,
+            "remacs.keymap.set_leader(',') remacs.keymap.set_winmod('off') error('broken')",
+        )
+        .unwrap();
+        assert!(rt.load_config().is_err());
+        assert_eq!(rt.leader_label(), ";");
+        assert!(rt.has_key("normal", "ctrl-alt-h").unwrap());
+        fs::write(&config, "-- defaults").unwrap();
+        rt.load_config().unwrap();
+        assert_eq!(rt.leader_label(), "SPC");
+        assert!(rt.has_key("normal", "alt-h").unwrap());
+        assert!(!rt.has_key("normal", "ctrl-alt-h").unwrap());
     }
 
     #[test]
