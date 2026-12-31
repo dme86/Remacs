@@ -1864,11 +1864,19 @@ impl Editor {
     /// Keep Vim's unnamed register and the desktop clipboard in sync.
     /// Clipboard errors never prevent editing or internal yanks.
     fn store_register(&mut self, value: Register, action: &str) {
-        let text = value.clipboard_text();
         self.register = Some(value);
+        self.export_register(action);
+    }
+
+    fn export_register(&mut self, action: &str) {
+        let Some(value) = self.register.as_ref() else {
+            self.message = "Nothing copied yet".into();
+            return;
+        };
+        let text = value.clipboard_text();
         self.message = match self.clipboard.write(&text) {
-            Ok(()) => format!("{action} (system clipboard)"),
-            Err(error) => format!("{action} (internal only; clipboard: {error})"),
+            Ok(destination) => format!("{action} ({destination})"),
+            Err(error) => format!("{action} (internal only, :clipboard to retry) {error}"),
         };
     }
 
@@ -1917,7 +1925,7 @@ impl Editor {
         }
     }
 
-    /// Prefer fresh text copied in another application, but keep the linewise
+    /// Prefer fresh text copied in another application, preserving the
     /// semantics of an unchanged linewise register. If the OS clipboard is not
     /// available (e.g. a remote/headless session), use Remacs' own register.
     fn paste_clipboard(&mut self, before: bool) {
@@ -5686,6 +5694,34 @@ mod tests {
         let mut editor = Editor::new(Document::from_text("two"));
         editor.pasted("hello");
         assert_eq!(editor.doc.lsp_text(), "thellowo");
+    }
+
+    #[test]
+    fn failed_yank_keeps_the_new_register_until_export_succeeds() {
+        let mut editor = Editor::new(Document::from_text("new\nnext"));
+        editor.clipboard.write("stale").unwrap();
+        editor.clipboard.fail_writes = true;
+        press_chars(&mut editor, "yy");
+        assert!(editor.message.contains("internal only"));
+        press_chars(&mut editor, "p");
+        assert_eq!(editor.doc.lsp_text(), "new\nnew\nnext");
+        editor.clipboard.fail_writes = false;
+        editor.command("clipboard");
+        assert_eq!(editor.clipboard.read().unwrap(), "new\n");
+        editor.clipboard.write("external").unwrap();
+        press_chars(&mut editor, "P");
+        assert_eq!(editor.doc.lsp_text(), "new\nexternalnew\nnext");
+    }
+
+    #[test]
+    fn counted_yank_and_empty_character_selection_protect_the_clipboard() {
+        let mut editor = Editor::new(Document::from_text("β\n\n世界"));
+        press_chars(&mut editor, "99yy");
+        assert_eq!(editor.clipboard.read().unwrap(), "β\n\n世界\n");
+        press_chars(&mut editor, "jvy");
+        assert_eq!(editor.clipboard.read().unwrap(), "β\n\n世界\n");
+        press_chars(&mut editor, "Vy");
+        assert_eq!(editor.clipboard.read().unwrap(), "\n");
     }
 
     #[test]

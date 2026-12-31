@@ -19,14 +19,39 @@ jumps, native clipboard integration and asynchronous LSP navigation.
 
 ## Get started
 
-Requires a recent stable Rust toolchain and a terminal on Linux or macOS.
+Install [stable Rust with Cargo](https://rustup.rs/), GNU Make, Git and a C/C++
+toolchain. The following commands cover the platform tools. The Linux examples
+also include optional helpers to keep copied text available after Remacs exits.
+
+| System | Platform tools |
+| --- | --- |
+| macOS | `xcode-select --install` |
+| Debian / Ubuntu | `sudo apt install build-essential git pkg-config wl-clipboard xclip` |
+| Fedora | `sudo dnf install make gcc gcc-c++ git pkgconf-pkg-config wl-clipboard xclip` |
+| Arch Linux | `sudo pacman -S --needed base-devel git wl-clipboard xclip` |
+| openSUSE | `sudo zypper install make gcc gcc-c++ git pkg-config wl-clipboard xclip` |
 
 ```sh
 git clone https://github.com/dme86/Remacs.git
 cd Remacs
-./dev run --locked -- README.md
-# or: ./dev install --locked --path . && remacs README.md
+make install
+"$HOME/.local/bin/remacs" README.md
 ```
+
+`make install` checks prerequisites and builds the locked release in a temporary
+directory. It installs just the executable in `~/.local/bin`. No root access
+is needed. Add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile if
+needed. Run `make install` again after updating the checkout.
+
+| Command | Purpose |
+| --- | --- |
+| `make doctor` | Check build tools and show clipboard options without changing the clipboard |
+| `make install PREFIX="$HOME/tools"` | Install to `~/tools/bin/remacs` |
+| `make install PREFIX=/usr DESTDIR="$PWD/stage"` | Stage a package under `stage/usr/bin` |
+| `make uninstall` | Remove the executable, leaving configuration and plugins alone. Use the same `PREFIX` and `DESTDIR` as for installation |
+| `make test` / `make check` | Run unit tests / run formatting checks, Clippy and tests |
+
+To try the editor without installing it, use `./dev run --locked -- README.md`.
 
 Open an existing file or pass a new filename to create it on first save.
 Start with `remacs` to open an empty unnamed buffer.
@@ -208,15 +233,29 @@ line boundaries.
 
 ## System clipboard
 
-Remacs shares text with the **desktop clipboard** on macOS and Linux (Wayland/X11).
-`yy` and Visual `y` copy directly to the OS clipboard; `dd`, `x`, and Visual `d`
-copy the deleted text as well. Normal-mode `p` reads the current system
-clipboard, so you can copy text in a browser or another app and paste it into
-Remacs. If the clipboard is inaccessible (for example, on a headless machine),
-the internal register continues to work. Remacs preserves **linewise** paste for
-whole lines as long as the clipboard contents still match the register.
-An empty clipboard or one containing only an image inserts nothing; it never
-replays an older yank. The internal register is used when clipboard access fails.
+Use `yy` for one line, `3yy` for three lines or `y` in either Visual mode.
+Yanking a whole line includes its newline, even on a blank line. An empty
+character selection leaves the clipboard alone. Cuts also update the clipboard.
+
+- **macOS** uses the native pasteboard and falls back to `pbcopy` on write errors.
+- **Wayland** tries `wl-copy` from `wl-clipboard`. **X11** tries `xclip` with
+  the clipboard selection. These helpers serve copied text after editor exit.
+  If a helper is absent or fails, Remacs uses its built-in desktop backend.
+  Persistence then depends on your desktop clipboard manager.
+- **SSH** users can opt in with `REMACS_CLIPBOARD=osc52 remacs file.txt`.
+  Remacs sends yanks and cuts to the local terminal. The terminal must allow
+  OSC 52 writes and may limit their size. Delivery cannot be confirmed.
+  In this mode `p` and `P` use the internal register. Use your terminal's
+  paste shortcut for text copied elsewhere.
+
+On the desktop, `p` and `P` use the system clipboard and preserve whole-line
+paste while its contents match the register. A cleared clipboard or image
+pastes nothing. A failed read falls back to the internal register.
+
+If a write fails, the status shows **internal only**. Paste uses the latest
+internal copy until the next successful export. Run **`:clipboard`** to retry
+the last yank or cut without selecting the text again. This replaces the
+current system clipboard contents.
 
 Terminal paste (e.g. **Cmd+V** in macOS terminals, or **Ctrl+Shift+V** on
 Linux) uses bracketed paste. Multi-line UTF-8 text is inserted literally,
@@ -234,8 +273,8 @@ Remacs runs directly in Terminal.app, iTerm2, Alacritty, or `rst` on macOS.
 With a recent Rust toolchain installed:
 
 ```sh
-./dev install --locked --path .
-remacs ~/Documents/notes.txt
+make install
+"$HOME/.local/bin/remacs" ~/Documents/notes.txt
 ```
 
 From an open editor, use `SPC f f` to enter a filename, or `:e path/to/file`.
@@ -779,7 +818,7 @@ Move your cursor **anywhere inside a function**, press **`vaf`** (Visual,
 around function) or **`SPC v f`** (Space, v, f). Remacs highlights the whole
 function, from its declaration through its closing delimiter, even with
 nested braces or multiline definitions. The selection is real: press
-**`y`** to yank it into Remacs' internal register, **`d`** to delete it
+**`y`** to copy it to the clipboard, **`d`** to delete it
 (undo with **`u`**), or **`Esc`** to cancel. You can also create a
 regular Visual selection with **`v`** and cursor motions.
 

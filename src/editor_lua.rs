@@ -20,7 +20,7 @@ impl Editor {
         let change = command == "visual_change";
         let yank = command == "visual_yank";
         self.leave_visual();
-        if !linewise && !yank && range.start == range.end {
+        if !linewise && range.start == range.end {
             return;
         }
         if !yank {
@@ -648,10 +648,15 @@ impl Editor {
                 let lines = self.doc.replace_lines(row..row + 1, Vec::new());
                 self.store_register(Register::Lines(lines), "Line deleted");
             }
-            "yank_line" => self.store_register(
-                Register::Lines(vec![self.doc.line().to_vec()]),
-                "Line copied",
-            ),
+            "yank_line" => {
+                let start = self.doc.row;
+                let end = start.saturating_add(count).min(self.doc.lines.len());
+                self.store_register(
+                    Register::Lines(self.doc.lines[start..end].to_vec()),
+                    "Lines copied",
+                );
+            }
+            "clipboard" => self.export_register("Register copied"),
             "paste" | "paste_before" => self.paste_clipboard(name == "paste_before"),
             "visual_mode" => self.enter_visual(Mode::Visual, count),
             "visual_line_mode" => self.enter_visual(Mode::VisualLine, count),

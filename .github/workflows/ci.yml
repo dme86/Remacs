@@ -29,3 +29,40 @@ jobs:
         run: rustup component add rust-analyzer rust-src
       - name: Real rust-analyzer LSP integration (definition and completion)
         run: REMACS_LSP_TRACE=1 cargo test actual_rust_analyzer_ -- --ignored --nocapture
+      - name: Test staged installation and terminal clipboard
+        run: |
+          make install PREFIX=/usr DESTDIR="$RUNNER_TEMP/stage"
+          binary="$RUNNER_TEMP/stage/usr/bin/remacs"
+          "$binary" --version
+          python3 tests/clipboard_smoke.py "$binary"
+      - name: Verify native macOS yanks with pbpaste
+        if: runner.os == 'macOS'
+        run: python3 tests/clipboard_smoke.py "$RUNNER_TEMP/stage/usr/bin/remacs" --ci-desktop
+      - name: Verify Linux yanks with independent X11 and Wayland clients
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth xclip sway wl-clipboard
+          binary="$RUNNER_TEMP/stage/usr/bin/remacs"
+          xvfb-run -a env -u WAYLAND_DISPLAY python3 tests/clipboard_smoke.py "$binary" --ci-desktop
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+          echo 'seat seat0 fallback true' > "$RUNNER_TEMP/sway.conf"
+          sway -c "$RUNNER_TEMP/sway.conf" &
+          compositor=$!
+          trap 'kill "$compositor" || true' EXIT
+          for i in {1..100}; do
+            for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+              if [ -S "$socket" ]; then
+                export WAYLAND_DISPLAY="${socket##*/}"
+                break 2
+              fi
+            done
+            sleep 0.1
+          done
+          test -n "$WAYLAND_DISPLAY"
+          python3 tests/clipboard_smoke.py "$binary" --ci-desktop
+      - name: Test uninstall
+        run: |
+          make uninstall PREFIX=/usr DESTDIR="$RUNNER_TEMP/stage"
+          test ! -e "$RUNNER_TEMP/stage/usr/bin/remacs"
