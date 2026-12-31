@@ -34,7 +34,8 @@ for _, name in ipairs({
   "insert_home", "insert_end", "open_below", "open_above",
   "left", "right", "up", "down", "home", "end",
   "word_forward", "word_backward", "first_line", "last_line",
-  "delete_char", "delete_line", "yank_line", "paste", "visual_mode",
+  "delete_char", "delete_line", "yank_line", "clipboard", "paste", "paste_before",
+  "visual_mode", "visual_line_mode", "visual_swap_ends", "visual_change",
   "visual_yank", "visual_delete", "scroll_down_half", "scroll_up_half",
   "scroll_down_page", "scroll_up_page", "jump_back", "jump_forward",
   "change_back", "change_forward", "cancel", "normal_mode", "jumps", "changes",
@@ -123,14 +124,13 @@ for keys, name in pairs({
   ["ctrl-r"] = "redo", ["u"] = "undo",
   ["i"] = "insert_mode", ["a"] = "append", ["I"] = "insert_home",
   ["A"] = "insert_end", ["o"] = "open_below", ["O"] = "open_above",
-  ["v"] = "visual_mode", ["G"] = "last_line", ["g g"] = "first_line",
   ["g ;"] = "change_back", ["g ,"] = "change_forward",
   ["d d"] = "delete_line", ["y y"] = "yank_line",
   ["] d"] = "diagnostic_next", ["[ d"] = "diagnostic_previous",
   ["g l"] = "diagnostic_line", ["<leader> l d"] = "diagnostics",
   ["/"] = "search_forward", ["?"] = "search_backward",
   ["n"] = "search_next", ["N"] = "search_previous",
-  ["x"] = "delete_char", ["p"] = "paste", [":"] = "command_prompt",
+  ["x"] = "delete_char", ["p"] = "paste", ["P"] = "paste_before", [":"] = "command_prompt",
 }) do bind("normal", keys, name) end
 
 command("help", "context_help")
@@ -188,6 +188,8 @@ bind("normal", "ctrl-w ctrl-w", "window_next")
 
 for _, mode in ipairs({ "normal", "visual" }) do
   for keys, name in pairs({
+    ["v"] = "visual_mode", ["V"] = "visual_line_mode",
+    ["G"] = "last_line", ["g g"] = "first_line",
     ["h"] = "left", ["left"] = "left", ["j"] = "down", ["down"] = "down",
     ["k"] = "up", ["up"] = "up", ["l"] = "right", ["right"] = "right",
     ["0"] = "home", ["home"] = "home", ["$"] = "end", ["end"] = "end",
@@ -198,7 +200,10 @@ for _, mode in ipairs({ "normal", "visual" }) do
   }) do bind(mode, keys, name) end
 end
 
-bind("visual", "v", "normal_mode")
+bind("visual", "o", "visual_swap_ends")
+bind("visual", "c", "visual_change")
+bind("visual", "p", "paste")
+bind("visual", "x", "visual_delete")
 bind("visual", "y", "visual_yank")
 bind("visual", "d", "visual_delete")
 bind("visual", "a f", "select_function")

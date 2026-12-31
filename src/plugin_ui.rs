@@ -501,7 +501,7 @@ mod tests {
     fn plugin_popup_retains_visual_and_tree_focus_until_it_closes() {
         let project = Project::new();
         let mut editor = project.editor("first\nsecond\nthird");
-        editor.enter_visual();
+        editor.enter_visual(Mode::Visual, 1);
         let selection = editor.selection;
         editor.command("plugins");
         press(&mut editor, KeyCode::Char('j'));

@@ -225,18 +225,22 @@ impl Document {
         self.dirty = true;
     }
 
-    pub fn delete_line(&mut self) -> Vec<char> {
-        self.invalidate_syntax_from(self.row.min(self.lines.len().saturating_sub(2)));
-        let deleted = if self.lines.len() > 1 {
-            let line = self.lines.remove(self.row);
-            self.row = self.row.min(self.lines.len() - 1);
-            line
-        } else {
-            std::mem::take(&mut self.lines[0])
-        };
+    /// One edit for a whole block, including empty lines and the final row.
+    pub fn replace_lines(
+        &mut self,
+        rows: std::ops::Range<usize>,
+        replacement: Vec<Vec<char>>,
+    ) -> Vec<Vec<char>> {
+        let first = rows.start;
+        let removed = self.lines.splice(rows, replacement).collect();
+        if self.lines.is_empty() {
+            self.lines.push(Vec::new());
+        }
+        self.row = first.min(self.lines.len() - 1);
         self.col = 0;
         self.dirty = true;
-        deleted
+        self.invalidate_syntax_from(self.row);
+        removed
     }
 
     pub fn insert_line_below(&mut self, line: Vec<char>) {

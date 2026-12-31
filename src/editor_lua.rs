@@ -14,11 +14,55 @@ pub(crate) struct BufferObservation {
 }
 
 impl Editor {
+    fn edit_visual(&mut self, command: &str) {
+        let Some(range) = self.selection else { return };
+        let linewise = self.mode == Mode::VisualLine;
+        let change = command == "visual_change";
+        let yank = command == "visual_yank";
+        self.leave_visual();
+        if !linewise && range.start == range.end {
+            return;
+        }
+        if !yank {
+            self.remember();
+        }
+        let register = if linewise {
+            let rows = range.start.row..range.end.row + 1;
+            let lines = if yank {
+                self.doc.row = rows.start;
+                self.doc.col = 0;
+                self.doc.lines[rows].to_vec()
+            } else {
+                let replacement = if change { vec![Vec::new()] } else { Vec::new() };
+                self.doc.replace_lines(rows, replacement)
+            };
+            Register::Lines(lines)
+        } else {
+            let text = self.doc.text_in_range(range);
+            if !yank {
+                self.doc.delete_text_range(range);
+            }
+            Register::Text(text)
+        };
+        if change {
+            self.begin_insert();
+            self.insert_changed = true;
+        }
+        self.store_register(
+            register,
+            if yank {
+                "Selection copied"
+            } else {
+                "Selection deleted (u to undo)"
+            },
+        );
+    }
+
     fn mode_name(&self) -> &'static str {
         match self.mode {
             Mode::Normal => "normal",
             Mode::Insert => "insert",
-            Mode::Visual => "visual",
+            Mode::Visual | Mode::VisualLine => "visual",
         }
     }
 
@@ -39,6 +83,7 @@ impl Editor {
         let context = lua.create_table()?;
         context.set("current", self.buffer_ids[self.active_slot])?;
         context.set("mode", self.mode_name())?;
+        context.set("visual_line", self.mode == Mode::VisualLine)?;
         context.set(
             "count",
             self.count.map(|count| count.min(i64::MAX as usize)),
@@ -372,7 +417,7 @@ impl Editor {
                     }
                     mutate_document(&mut self.doc, lines, text, position);
                     self.dismiss_completion();
-                    if self.mode == Mode::Visual {
+                    if self.mode.is_visual() {
                         self.leave_visual();
                     }
                 } else {
@@ -531,10 +576,10 @@ impl Editor {
                 self.begin_insert();
                 self.insert_changed = true;
             }
-            "left" if self.mode == Mode::Normal => {
+            "left" if matches!(self.mode, Mode::Normal | Mode::VisualLine) => {
                 self.doc.col = self.doc.col.saturating_sub(count)
             }
-            "right" if self.mode == Mode::Normal => {
+            "right" if matches!(self.mode, Mode::Normal | Mode::VisualLine) => {
                 if !self.doc.line().is_empty() {
                     self.doc.col = self
                         .doc
@@ -599,35 +644,24 @@ impl Editor {
             }
             "delete_line" => {
                 self.remember();
-                let line = self.doc.delete_line();
-                self.store_register(Register::Line(line), "Line deleted");
+                let row = self.doc.row;
+                let lines = self.doc.replace_lines(row..row + 1, Vec::new());
+                self.store_register(Register::Lines(lines), "Line deleted");
             }
             "yank_line" => {
-                self.store_register(Register::Line(self.doc.line().to_vec()), "Line copied")
+                let start = self.doc.row;
+                let end = start.saturating_add(count).min(self.doc.lines.len());
+                self.store_register(
+                    Register::Lines(self.doc.lines[start..end].to_vec()),
+                    "Lines copied",
+                );
             }
-            "paste" => self.paste_clipboard(),
-            "visual_mode" => self.enter_visual(),
-            "visual_yank" | "visual_delete" => {
-                if let Some(range) = self
-                    .selection
-                    .filter(|range| name == "visual_yank" || range.start < range.end)
-                {
-                    let text = self.doc.text_in_range(range);
-                    if name == "visual_delete" && range.start < range.end {
-                        self.remember();
-                        self.doc.delete_text_range(range);
-                    }
-                    self.store_register(
-                        Register::Text(text),
-                        if name == "visual_yank" {
-                            "Selection copied"
-                        } else {
-                            "Selection deleted (u to undo)"
-                        },
-                    );
-                }
-                self.leave_visual();
-            }
+            "clipboard" => self.export_register("Register copied"),
+            "paste" | "paste_before" => self.paste_clipboard(name == "paste_before"),
+            "visual_mode" => self.enter_visual(Mode::Visual, count),
+            "visual_line_mode" => self.enter_visual(Mode::VisualLine, count),
+            "visual_swap_ends" => self.swap_visual_ends(),
+            "visual_yank" | "visual_delete" | "visual_change" => self.edit_visual(name),
             "scroll_down_half" | "scroll_up_half" | "scroll_down_page" | "scroll_up_page" => {
                 let half = name.ends_with("half");
                 let amount = if half {
@@ -645,7 +679,7 @@ impl Editor {
                 self.search_highlight = false;
                 match self.mode {
                     Mode::Insert => self.leave_insert(),
-                    Mode::Visual => self.leave_visual(),
+                    Mode::Visual | Mode::VisualLine => self.leave_visual(),
                     _ => {}
                 }
                 self.sequence = Sequence::None;
@@ -653,6 +687,9 @@ impl Editor {
                 self.lua.cancel_keys()?;
             }
             "cancel" => {
+                if self.mode.is_visual() {
+                    self.leave_visual();
+                }
                 self.sequence = Sequence::None;
                 self.count = None;
                 self.lua.cancel_keys()?;
@@ -687,7 +724,7 @@ impl Editor {
                 )))
             }
         }
-        if self.mode == Mode::Visual
+        if self.mode.is_visual()
             && matches!(
                 name,
                 "left"
@@ -698,6 +735,8 @@ impl Editor {
                     | "end"
                     | "word_forward"
                     | "word_backward"
+                    | "first_line"
+                    | "last_line"
             )
         {
             self.update_visual_selection();
@@ -1035,6 +1074,28 @@ mod tests {
     }
 
     #[test]
+    fn visual_maps_share_bindings_and_expose_the_selection_kind() {
+        let mut editor = editor("abc");
+        eval(
+            &mut editor,
+            r#"
+            remacs.keymap.set("visual", "z", function(ctx)
+                assert(ctx.mode == "visual")
+                remacs.state.linewise = ctx.visual_line
+            end)
+        "#,
+        );
+        for (key, linewise) in [('V', true), ('v', false)] {
+            press(&mut editor, KeyCode::Char(key));
+            press(&mut editor, KeyCode::Char('z'));
+            eval(
+                &mut editor,
+                &format!("assert(remacs.state.linewise == {linewise})"),
+            );
+        }
+    }
+
+    #[test]
     fn registered_keys_and_commands_share_persistent_state_and_counts() {
         let mut editor = editor("text");
         eval(
@@ -1327,7 +1388,7 @@ mod tests {
     fn deleting_empty_visual_selection_preserves_register_and_clipboard() {
         let mut editor = Editor::new(Document::empty());
         editor.store_register(Register::Text("keep".into()), "Copied");
-        editor.enter_visual();
+        editor.enter_visual(Mode::Visual, 1);
         editor.command("visual_delete");
         assert_eq!(editor.clipboard.read().unwrap(), "keep");
         assert!(matches!(editor.register, Some(Register::Text(ref text)) if text == "keep"));

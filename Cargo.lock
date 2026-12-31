@@ -871,6 +871,7 @@ name = "remacs"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "base64",
  "crossterm",
  "mlua",
  "portable-pty",

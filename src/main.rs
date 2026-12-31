@@ -109,6 +109,13 @@ enum Mode {
     Normal,
     Insert,
     Visual,
+    VisualLine,
+}
+
+impl Mode {
+    fn is_visual(self) -> bool {
+        matches!(self, Self::Visual | Self::VisualLine)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -169,16 +176,19 @@ impl Snapshot {
 #[derive(Clone)]
 enum Register {
     Text(String),
-    Line(Vec<char>),
+    Lines(Vec<Vec<char>>),
 }
 
 impl Register {
     fn clipboard_text(&self) -> String {
         match self {
             Self::Text(text) => text.clone(),
-            Self::Line(line) => {
-                let mut text: String = line.iter().collect();
-                text.push('\n');
+            Self::Lines(lines) => {
+                let mut text = String::new();
+                for line in lines {
+                    text.extend(line);
+                    text.push('\n');
+                }
                 text
             }
         }
@@ -1854,23 +1864,59 @@ impl Editor {
     /// Keep Vim's unnamed register and the desktop clipboard in sync.
     /// Clipboard errors never prevent editing or internal yanks.
     fn store_register(&mut self, value: Register, action: &str) {
-        let text = value.clipboard_text();
         self.register = Some(value);
+        self.export_register(action);
+    }
+
+    fn export_register(&mut self, action: &str) {
+        let Some(value) = self.register.as_ref() else {
+            self.message = "Nothing copied yet".into();
+            return;
+        };
+        let text = value.clipboard_text();
         self.message = match self.clipboard.write(&text) {
-            Ok(()) => format!("{action} (system clipboard)"),
-            Err(error) => format!("{action} (internal only; clipboard: {error})"),
+            Ok(destination) => format!("{action} ({destination})"),
+            Err(error) => format!("{action} (internal only, :clipboard to retry) {error}"),
         };
     }
 
-    fn paste_value(&mut self, value: Register) {
+    fn paste_value(&mut self, value: Register, before: bool) {
         if matches!(&value, Register::Text(text) if text.is_empty()) {
+            return;
+        }
+        if let Some(range) = self.selection.filter(|_| self.mode.is_visual()) {
+            self.remember();
+            if self.mode == Mode::VisualLine {
+                let lines = match value {
+                    Register::Lines(lines) => lines,
+                    Register::Text(text) => {
+                        let text = normalize_pasted_text(&text);
+                        // A final newline terminates the last pasted line.
+                        text.strip_suffix('\n')
+                            .unwrap_or(&text)
+                            .split('\n')
+                            .map(|line| line.chars().collect())
+                            .collect()
+                    }
+                };
+                self.doc
+                    .replace_lines(range.start.row..range.end.row + 1, lines);
+            } else {
+                self.doc.delete_text_range(range);
+                self.doc
+                    .insert_text(&normalize_pasted_text(&value.clipboard_text()));
+            }
+            self.leave_visual();
             return;
         }
         self.remember();
         match value {
-            Register::Line(line) => self.doc.insert_line_below(line),
+            Register::Lines(lines) => {
+                let row = self.doc.row + usize::from(!before);
+                self.doc.replace_lines(row..row, lines);
+            }
             Register::Text(text) => {
-                if self.doc.col < self.doc.line().len() {
+                if !before && self.doc.col < self.doc.line().len() {
                     self.doc.col += 1;
                 }
                 self.doc.insert_text(&normalize_pasted_text(&text));
@@ -1879,10 +1925,10 @@ impl Editor {
         }
     }
 
-    /// Prefer fresh text copied in another application, but keep the linewise
-    /// semantics of an unchanged 'yy' register. If the OS clipboard is not
+    /// Prefer fresh text copied in another application, preserving the
+    /// semantics of an unchanged linewise register. If the OS clipboard is not
     /// available (e.g. a remote/headless session), use Remacs' own register.
-    fn paste_clipboard(&mut self) {
+    fn paste_clipboard(&mut self, before: bool) {
         let value = match self.clipboard.read() {
             Ok(text) => {
                 if text.is_empty() {
@@ -1898,7 +1944,7 @@ impl Editor {
                 None => return,
             },
         };
-        self.paste_value(value);
+        self.paste_value(value, before);
     }
 
     /// Bracketed paste arrives as one event instead of a stream of hotkeys.
@@ -1986,24 +2032,14 @@ impl Editor {
         self.hover_popup = None;
         self.sequence = Sequence::None;
         self.count = None;
-        let text = normalize_pasted_text(text);
-        match self.mode {
-            Mode::Insert => {
-                self.remember();
-                self.doc.insert_text(&text);
-                // Both the paste and subsequent typing get their own undo
-                // group, even when the user was already inserting text.
-                self.insert_changed = false;
-            }
-            Mode::Visual => {
-                if let Some(range) = self.selection {
-                    self.remember();
-                    self.doc.delete_text_range(range);
-                    self.doc.insert_text(&text);
-                    self.leave_visual();
-                }
-            }
-            Mode::Normal => self.paste_value(Register::Text(text)),
+        if self.mode == Mode::Insert {
+            self.remember();
+            self.doc.insert_text(&normalize_pasted_text(text));
+            // Both the paste and subsequent typing get their own undo
+            // group, even when the user was already inserting text.
+            self.insert_changed = false;
+        } else {
+            self.paste_value(Register::Text(text.to_owned()), false);
         }
     }
 
@@ -2012,16 +2048,39 @@ impl Editor {
         self.selection = None;
         self.visual_anchor = None;
         self.sequence = Sequence::None;
+        self.message.clear();
     }
 
-    fn enter_visual(&mut self) {
-        self.mode = Mode::Visual;
-        self.visual_anchor = Some(Position {
-            row: self.doc.row,
-            col: self.doc.col,
-        });
+    fn enter_visual(&mut self, mode: Mode, count: usize) {
+        if self.mode == mode {
+            self.leave_visual();
+            return;
+        }
+        if !self.mode.is_visual() {
+            self.visual_anchor = Some(Position {
+                row: self.doc.row,
+                col: self.doc.col,
+            });
+            if mode == Mode::VisualLine {
+                self.doc.row = self
+                    .doc
+                    .row
+                    .saturating_add(count.saturating_sub(1))
+                    .min(self.doc.lines.len() - 1);
+                self.doc.col = self.doc.col.min(self.doc.line().len());
+            }
+        }
+        self.mode = mode;
         self.update_visual_selection();
-        self.message = "VISUAL: a f Function | y Yank | d Delete | Esc Cancel".into();
+        self.message = "y Copy | d Delete | c Change | p Paste | o Swap ends | Esc Cancel".into();
+    }
+
+    fn swap_visual_ends(&mut self) {
+        if let Some(anchor) = self.visual_anchor.as_mut() {
+            std::mem::swap(&mut self.doc.row, &mut anchor.row);
+            std::mem::swap(&mut self.doc.col, &mut anchor.col);
+            self.update_visual_selection();
+        }
     }
 
     fn update_visual_selection(&mut self) {
@@ -2032,6 +2091,20 @@ impl Editor {
             row: self.doc.row,
             col: self.doc.col,
         };
+        if self.mode == Mode::VisualLine {
+            let last = anchor.row.max(here.row);
+            self.selection = Some(TextRange {
+                start: Position {
+                    row: anchor.row.min(here.row),
+                    col: 0,
+                },
+                end: Position {
+                    row: last,
+                    col: self.doc.lines[last].len(),
+                },
+            });
+            return;
+        }
         let inclusive_end = |position: Position, doc: &Document| Position {
             row: position.row,
             col: (position.col + 1).min(doc.lines[position.row].len()),
@@ -2054,11 +2127,15 @@ impl Editor {
         match around_function(&self.doc) {
             Ok(Some(range)) => {
                 self.record_current_jump();
-                self.mode = Mode::Visual;
                 self.visual_anchor = Some(range.start);
                 self.selection = Some(range);
                 self.doc.row = range.end.row;
                 self.doc.col = range.end.col.saturating_sub(1);
+                if self.mode == Mode::VisualLine {
+                    self.update_visual_selection();
+                    return;
+                }
+                self.mode = Mode::Visual;
                 self.message = "VISUAL FUNCTION: y Yank | d Delete | Esc Cancel".into();
             }
             Ok(None) => self.message = "No surrounding function at the cursor".into(),
@@ -2594,7 +2671,7 @@ impl Editor {
         }
         // Counts and arbitrary mark names are modal input syntax; the
         // operations they drive and all ordinary keymaps live in Lua.
-        if self.mode == Mode::Normal
+        if self.mode != Mode::Insert
             && !self.lua.key_pending()
             && !key
                 .modifiers
@@ -2688,7 +2765,7 @@ impl Editor {
         self.scroll_row = top.min(row).max(row.saturating_sub(height - 1));
         self.sequence = Sequence::None;
         self.count = None;
-        if self.mode == Mode::Visual {
+        if self.mode.is_visual() {
             self.update_visual_selection();
         }
     }
@@ -3028,10 +3105,19 @@ impl Editor {
                 painted.index != index || painted.content.as_deref() != content
             });
             let highlight_changed = old.is_none_or(|painted| painted.active != active);
-            let selected = self
-                .selection
-                .and_then(|range| range.columns(index, line.map_or(0, Vec::len)))
-                .or_else(|| if active { self.search_columns() } else { None });
+            let line_selected = self.mode == Mode::VisualLine
+                && self
+                    .selection
+                    .is_some_and(|r| (r.start.row..=r.end.row).contains(&index));
+            let selected = if line_selected {
+                // Include one virtual cell for the line break. This also distinguishes
+                // a full-width highlight from a character selection in the paint cache.
+                Some((0, line.map_or(0, Vec::len) + 1))
+            } else {
+                self.selection
+                    .and_then(|range| range.columns(index, line.map_or(0, Vec::len)))
+                    .or_else(|| if active { self.search_columns() } else { None })
+            };
             let selection_changed = old.is_none_or(|painted| painted.selected != selected);
             let gutter_changed = old.is_none_or(|painted| painted.gutter != number);
             let syntax_stale =
@@ -3114,12 +3200,16 @@ impl Editor {
                         queue!(output, Print(text))?;
                     }
                 }
-                if active {
+                if active || line_selected {
                     // Fill to the right edge without clearing the terminal.
                     // This also highlights empty lines and trailing whitespace.
                     queue!(
                         output,
-                        SetBackgroundColor(CURRENT_LINE_BG),
+                        SetBackgroundColor(if line_selected {
+                            VISUAL_SELECTION_BG
+                        } else {
+                            CURRENT_LINE_BG
+                        }),
                         SetForegroundColor(Color::Reset),
                         Print(" ".repeat(text_width.saturating_sub(visible_width))),
                         ResetColor
@@ -3212,10 +3302,16 @@ impl Editor {
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "[No Name]".into());
             let mark = if self.doc.dirty { "**" } else { "--" };
+            let line_status;
             let mode = match self.mode {
                 Mode::Normal => "NORMAL",
                 Mode::Insert => "INSERT",
                 Mode::Visual => "VISUAL",
+                Mode::VisualLine => {
+                    let count = self.selection.map_or(1, |r| r.end.row - r.start.row + 1);
+                    line_status = format!("VISUAL LINE · {count}");
+                    &line_status
+                }
             };
             let language = if self.syntax.enabled() {
                 self.syntax.name()
@@ -4912,7 +5008,7 @@ mod tests {
         editor.doc.lines[39] = "hi".chars().collect();
         editor.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE), 10);
         assert_eq!((editor.doc.row, editor.doc.col), (39, 2));
-        editor.enter_visual();
+        editor.enter_visual(Mode::Visual, 1);
         let anchor = editor.visual_anchor;
         editor.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL), 10);
         assert_eq!(editor.mode, Mode::Visual);
@@ -5318,6 +5414,152 @@ mod tests {
             .starts_with("fn f"));
     }
 
+    fn press_chars(editor: &mut Editor, chars: &str) {
+        for c in chars.chars() {
+            press(editor, KeyCode::Char(c));
+        }
+    }
+
+    #[test]
+    fn visual_line_shift_v_yanks_whole_rows_and_pastes_after_cursor() {
+        let mut editor = Editor::new(Document::from_text("alpha\n\n世界\nlast"));
+        editor.doc.col = 3;
+        editor.key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT), 10);
+        assert_eq!(editor.mode, Mode::VisualLine);
+        press_chars(&mut editor, "2jy");
+        assert_eq!(editor.mode, Mode::Normal);
+        assert_eq!(editor.clipboard.read().unwrap(), "alpha\n\n世界\n");
+        assert_eq!(editor.doc.row, 0);
+        assert!(!editor.doc.dirty);
+        press_chars(&mut editor, "Gp");
+        assert_eq!(editor.doc.lsp_text(), "alpha\n\n世界\nlast\nalpha\n\n世界");
+        assert_eq!((editor.doc.row, editor.doc.col), (4, 0));
+        press_chars(&mut editor, "u");
+        assert_eq!(editor.doc.lsp_text(), "alpha\n\n世界\nlast");
+        assert!(editor.undo.is_empty());
+    }
+
+    #[test]
+    fn visual_line_move_block_above_another_line() {
+        let mut editor = Editor::new(Document::from_text("a\nb\nc\nd"));
+        press_chars(&mut editor, "jVjdggP");
+        assert_eq!(editor.doc.lsp_text(), "b\nc\na\nd");
+        assert_eq!((editor.doc.row, editor.doc.col), (0, 0));
+        press_chars(&mut editor, "uu");
+        assert_eq!(editor.doc.lsp_text(), "a\nb\nc\nd");
+    }
+
+    #[test]
+    fn visual_line_backward_delete_last_and_all_rows() {
+        let mut editor = Editor::new(Document::from_text("a\r\nb\r\nc"));
+        press_chars(&mut editor, "GVkd");
+        assert_eq!(editor.clipboard.read().unwrap(), "b\nc\n");
+        assert_eq!(editor.doc.lsp_text(), "a");
+        assert_eq!(editor.doc.row, 0);
+        press_chars(&mut editor, "u");
+        assert_eq!(editor.doc.lsp_text(), "a\r\nb\r\nc");
+        press_chars(&mut editor, "GVggd");
+        assert_eq!(editor.doc.lsp_text(), "");
+        assert_eq!(editor.doc.lines.len(), 1);
+        assert_eq!((editor.doc.row, editor.doc.col), (0, 0));
+        press_chars(&mut editor, "u");
+        assert_eq!(editor.doc.lsp_text(), "a\r\nb\r\nc");
+    }
+
+    #[test]
+    fn visual_line_blank_row_is_an_editable_selection() {
+        let mut editor = Editor::new(Document::from_text("a\n\nb"));
+        press_chars(&mut editor, "jVd");
+        assert_eq!(editor.doc.lsp_text(), "a\nb");
+        assert_eq!(editor.clipboard.read().unwrap(), "\n");
+        press_chars(&mut editor, "kp");
+        assert_eq!(editor.doc.lsp_text(), "a\n\nb");
+    }
+
+    #[test]
+    fn visual_line_change_is_one_undo_group() {
+        let mut editor = Editor::new(Document::from_text("a\nb\nc\nd"));
+        press_chars(&mut editor, "j2VcNEW");
+        assert_eq!(editor.mode, Mode::Insert);
+        press(&mut editor, KeyCode::Esc);
+        assert_eq!(editor.doc.lsp_text(), "a\nNEW\nd");
+        assert_eq!(editor.clipboard.read().unwrap(), "b\nc\n");
+        press_chars(&mut editor, "u");
+        assert_eq!(editor.doc.lsp_text(), "a\nb\nc\nd");
+        editor.redo();
+        assert_eq!(editor.doc.lsp_text(), "a\nNEW\nd");
+    }
+
+    #[test]
+    fn visual_line_paste_replaces_rows_and_preserves_surrounding_text() {
+        let mut editor = Editor::new(Document::from_text("a\nb\nc\nd"));
+        editor.clipboard.write("x\r\n\r\ny\r\n").unwrap();
+        press_chars(&mut editor, "jVjp");
+        assert_eq!(editor.doc.lsp_text(), "a\nx\n\ny\nd");
+        press_chars(&mut editor, "uggjVG");
+        editor.pasted("hello\nworld");
+        assert_eq!(editor.doc.lsp_text(), "a\nhello\nworld");
+        press_chars(&mut editor, "uggVjyGVp");
+        assert_eq!(editor.doc.lsp_text(), "a\nb\nc\na\nb");
+    }
+
+    #[test]
+    fn visual_line_switch_modes_swap_ends_and_cancel() {
+        let mut editor = Editor::new(Document::from_text("abc\ndef\nghi"));
+        press_chars(&mut editor, "lvjV");
+        assert_eq!(editor.selection.unwrap().start, Position { row: 0, col: 0 });
+        press_chars(&mut editor, "ov");
+        assert_eq!(editor.mode, Mode::Visual);
+        assert_eq!((editor.doc.row, editor.doc.col), (0, 1));
+        assert_eq!(
+            editor.doc.text_in_range(editor.selection.unwrap()),
+            "bc\nde"
+        );
+        press_chars(&mut editor, "VV");
+        assert_eq!(editor.mode, Mode::Normal);
+        assert!(editor.visual_anchor.is_none());
+        press_chars(&mut editor, "V99G");
+        assert_eq!(editor.selection.unwrap().end.row, 2);
+        press(&mut editor, KeyCode::Esc);
+        assert_eq!(editor.mode, Mode::Normal);
+        assert!(editor.selection.is_none());
+        assert!(!editor.doc.dirty);
+    }
+
+    #[test]
+    fn visual_line_highlights_empty_rows_and_clears_their_tails() {
+        let mut editor = Editor::new(Document::from_text("abc\n\ndef"));
+        let mut vt = vt100::Parser::new(18.try_into().unwrap(), 80.try_into().unwrap(), 0);
+        press_chars(&mut editor, "Vj");
+        vt.process(paint(&mut editor).as_bytes());
+        assert!(vt.screen().contents().contains("VISUAL LINE · 2"));
+        let bg = vt100::Color::Rgb(83, 69, 111);
+        let first = vt.screen().cursor_position().0 - 1;
+        for row in first..=first + 1 {
+            assert_eq!(vt.screen().cell(row, 78).unwrap().bgcolor(), bg);
+        }
+        assert_ne!(vt.screen().cell(first + 2, 78).unwrap().bgcolor(), bg);
+        press_chars(&mut editor, "v");
+        vt.process(paint(&mut editor).as_bytes());
+        for row in first..=first + 1 {
+            assert_ne!(vt.screen().cell(row, 78).unwrap().bgcolor(), bg);
+        }
+    }
+
+    #[test]
+    fn visual_line_function_object_removes_entire_function_rows() {
+        let mut doc = Document::from_text("fn f() {\n    foo();\n}\nfn g() {}");
+        doc.path = Some(PathBuf::from("src/lib.rs"));
+        doc.row = 1;
+        let mut editor = Editor::new(doc);
+        press_chars(&mut editor, "Vafd");
+        assert_eq!(editor.doc.lsp_text(), "fn g() {}");
+        assert_eq!(
+            editor.clipboard.read().unwrap(),
+            "fn f() {\n    foo();\n}\n"
+        );
+    }
+
     #[test]
     fn visual_manual_motions_and_escape() {
         let mut editor = Editor::new(Document::from_text("abcd\nsecond\nthird"));
@@ -5452,6 +5694,34 @@ mod tests {
         let mut editor = Editor::new(Document::from_text("two"));
         editor.pasted("hello");
         assert_eq!(editor.doc.lsp_text(), "thellowo");
+    }
+
+    #[test]
+    fn failed_yank_keeps_the_new_register_until_export_succeeds() {
+        let mut editor = Editor::new(Document::from_text("new\nnext"));
+        editor.clipboard.write("stale").unwrap();
+        editor.clipboard.fail_writes = true;
+        press_chars(&mut editor, "yy");
+        assert!(editor.message.contains("internal only"));
+        press_chars(&mut editor, "p");
+        assert_eq!(editor.doc.lsp_text(), "new\nnew\nnext");
+        editor.clipboard.fail_writes = false;
+        editor.command("clipboard");
+        assert_eq!(editor.clipboard.read().unwrap(), "new\n");
+        editor.clipboard.write("external").unwrap();
+        press_chars(&mut editor, "P");
+        assert_eq!(editor.doc.lsp_text(), "new\nexternalnew\nnext");
+    }
+
+    #[test]
+    fn counted_yank_and_empty_character_selection_protect_the_clipboard() {
+        let mut editor = Editor::new(Document::from_text("β\n\n世界"));
+        press_chars(&mut editor, "99yy");
+        assert_eq!(editor.clipboard.read().unwrap(), "β\n\n世界\n");
+        press_chars(&mut editor, "jvy");
+        assert_eq!(editor.clipboard.read().unwrap(), "β\n\n世界\n");
+        press_chars(&mut editor, "Vy");
+        assert_eq!(editor.clipboard.read().unwrap(), "\n");
     }
 
     #[test]
