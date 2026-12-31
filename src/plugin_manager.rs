@@ -734,7 +734,17 @@ fn ensure_directory(path: &Path) -> Result<(), String> {
     }
 }
 
-fn lock_file(path: &Path) -> Result<File, String> {
+// A concurrent process launch can inherit the open file until exec. Closing
+// our descriptor alone would leave the lock held beyond the transaction.
+struct PluginLock(File);
+
+impl Drop for PluginLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock_file(path: &Path) -> Result<PluginLock, String> {
     if fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
         return Err("Plugin lock path is not a regular file".into());
     }
@@ -750,10 +760,10 @@ fn lock_file(path: &Path) -> Result<File, String> {
         TryLockError::WouldBlock => "Plugin state is busy in another Remacs instance".into(),
         TryLockError::Error(error) => error.to_string(),
     })?;
-    Ok(file)
+    Ok(PluginLock(file))
 }
 
-fn plugin_lock(root: &Path, name: &str) -> Result<File, String> {
+fn plugin_lock(root: &Path, name: &str) -> Result<PluginLock, String> {
     ensure_directory(root)?;
     let directory = root.join("locks");
     ensure_directory(&directory)?;
@@ -1543,6 +1553,18 @@ mod tests {
     }
 
     #[test]
+    fn manifest_lock_ends_with_the_transaction_even_if_a_descriptor_was_inherited() {
+        let project = Project::new();
+        let path = project.0.join("manifest.lock");
+        let lock = lock_file(&path).unwrap();
+        let inherited = lock.0.try_clone().unwrap();
+        assert!(lock_file(&path).is_err());
+        drop(lock);
+        let _next_transaction = lock_file(&path).unwrap();
+        drop(inherited);
+    }
+
+    #[test]
     fn registration_transactions_merge_instances_and_reject_source_changes() {
         let project = Project::new();
         let root = project.0.join("managed");
@@ -1567,9 +1589,7 @@ mod tests {
             second.remove("one").is_err(),
             "another instance's lock must be respected"
         );
-        // A concurrent test may have forked with a copy of the descriptor.
-        // Release the simulated second instance's lock before retrying.
-        lock.unlock().unwrap();
+        drop(lock);
         second.remove("one").unwrap();
         assert_eq!(read_manifest(&root).unwrap().plugins.len(), 1);
         assert!(first.queue("one", false).is_err());
