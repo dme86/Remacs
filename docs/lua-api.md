@@ -250,6 +250,19 @@ same API. It registers named commands such as `save`, `save_all`, `buffer_next`,
 command aliases (`w`, `q`, `bn`, `bd`, and so on). You can invoke these commands
 from your own Lua instead of reproducing native behavior.
 
+Run `remacs.commands.run("help")` for context-sensitive actions. The menu uses
+`remacs.keymap.shortcuts("normal")` to show a compact active binding for each
+named command, including resolved leader templates. Callback-only shortcuts
+have no command name. The bundled LSP commands include `lsp-references`,
+`lsp-implementation`, `lsp-peek`, `lsp-rename` and `lsp-actions`. Rename and
+code actions require explicit confirmation in the editor.
+
+```lua
+remacs.commands.run("bufferline", "on")  -- also accepts "off" or "toggle"
+remacs.keymap.set("normal", "<leader> h", "help")
+remacs.keymap.set("normal", "g p", "lsp-peek")
+```
+
 The `signature` command requests help for the current call. It is bound to
 `ctrl-k` in Insert mode. For example, add another binding with
 `remacs.keymap.set("insert", "alt-s", "signature")`. The arguments `off` and

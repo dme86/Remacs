@@ -164,6 +164,23 @@ function r.keymap.list()
   return result
 end
 
+-- Help shows live user bindings, even after changing the leader.
+function r.keymap.shortcuts(mode)
+  if prefix_dirty then rebuild() end
+  local result = {}
+  for key, entry in pairs(bindings) do
+    local scope, keys = key:match("^([^:]+):(.*)$")
+    if type(entry.callback) == "string" and (scope == mode or
+        (scope == "global" and not bindings[mode .. ":" .. keys])) then
+      local old = result[entry.callback]
+      if not old or #keys < #old or (#keys == #old and keys < old) then
+        result[entry.callback] = keys
+      end
+    end
+  end
+  return result
+end
+
 local function lookup(mode, keys)
   if prefix_dirty then rebuild() end
   local exact = bindings[mode .. ":" .. keys] or bindings["global:" .. keys]
