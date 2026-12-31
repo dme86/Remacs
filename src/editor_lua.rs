@@ -657,6 +657,16 @@ impl Editor {
                 );
             }
             "clipboard" => self.export_register("Register copied"),
+            "version" => {
+                let name = env!("CARGO_PKG_NAME");
+                let current = update::VERSION;
+                self.message = match &self.available_update {
+                    Some(v) => {
+                        format!("{name} v{current} → v{v} · Run {name} --upgrade in a shell")
+                    }
+                    None => format!("{name} v{current} · Run {name} --check-update in a shell"),
+                };
+            }
             "paste" | "paste_before" => self.paste_clipboard(name == "paste_before"),
             "visual_mode" => self.enter_visual(Mode::Visual, count),
             "visual_line_mode" => self.enter_visual(Mode::VisualLine, count),

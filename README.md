@@ -56,6 +56,35 @@ To try the editor without installing it, use `./dev run --locked -- README.md`.
 Open an existing file or pass a new filename to create it on first save.
 Start with `remacs` to open an empty unnamed buffer.
 
+## Releases and upgrades
+
+The bottom right of the editor shows the installed version. A green
+`v0.1.0 ↑ v0.2.0` means a newer stable release is available. Use `:version`
+to see the version and the corresponding shell command.
+
+| Shell command | Purpose |
+| --- | --- |
+| `remacs --version` | Print the installed version offline |
+| `remacs --check-update` | Check GitHub now, bypassing the daily cache |
+| `remacs --upgrade` | Replace the running command's executable with the latest stable build |
+| `make check-update` / `make upgrade` | Run those commands on the installation under `PREFIX/bin` |
+
+The startup check runs in the background at most once per 24 hours. It uses
+`curl` to request public GitHub release metadata over HTTPS. No file names,
+document contents or usage data are sent. The cache holds a timestamp and
+the most recent stable tag. Set `REMACS_UPDATE_CHECK=0` to disable startup
+requests. Manual checks still work. Offline startup is silent.
+
+**Only an explicit upgrade installs a release.** It needs `curl` and a writable
+install directory. It verifies the size and GitHub SHA-256 digest, checks the
+downloaded executable's `--version`, then replaces the file atomically. Restart
+open sessions to use it. Configuration and plugins stay in place. If you use
+a package manager, upgrade through that manager. Source builds can still use
+`make install` from an updated checkout.
+
+See [Releases](https://github.com/dme86/Remacs/releases) for published builds
+and the [release guide](docs/releases.md) for versioning and GitHub Actions.
+
 ## Keyboard shortcuts
 
 Remacs starts in **NORMAL** mode. Press **`i`** to enter **INSERT** mode and

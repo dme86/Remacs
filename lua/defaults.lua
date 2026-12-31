@@ -34,7 +34,7 @@ for _, name in ipairs({
   "insert_home", "insert_end", "open_below", "open_above",
   "left", "right", "up", "down", "home", "end",
   "word_forward", "word_backward", "first_line", "last_line",
-  "delete_char", "delete_line", "yank_line", "clipboard", "paste", "paste_before",
+  "delete_char", "delete_line", "yank_line", "clipboard", "version", "paste", "paste_before",
   "visual_mode", "visual_line_mode", "visual_swap_ends", "visual_change",
   "visual_yank", "visual_delete", "scroll_down_half", "scroll_up_half",
   "scroll_down_page", "scroll_up_page", "jump_back", "jump_forward",
