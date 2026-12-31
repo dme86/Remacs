@@ -6,6 +6,10 @@
 -- remacs.keymap.set_leader(",")        -- default: "space"
 -- remacs.keymap.set_winmod("ctrl-alt") -- default: "alt", or "off"
 
+-- Optional buffer line and extra shortcuts for contextual actions.
+-- remacs.commands.run("bufferline", "on")
+-- remacs.keymap.set("normal", "g p", "lsp-peek")
+
 -- This table survives reloading the configuration in the same editor session.
 remacs.state.example = remacs.state.example or { greetings = 0 }
 local state = remacs.state.example

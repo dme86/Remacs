@@ -1,5 +1,7 @@
 //! Remacs: a minimal terminal editor with Vim-style modes and Doom-inspired leader keys.
+mod bufferline;
 mod clipboard;
+mod code_tools;
 mod completion;
 mod completion_ui;
 mod diagnostics;
@@ -29,6 +31,7 @@ mod window_render;
 #[cfg(test)]
 mod window_tests;
 mod windows;
+mod workspace_edit;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -118,6 +121,7 @@ enum Sequence {
 }
 
 enum Prompt {
+    Rename(String),
     SaveAs(String),
     Open(String),
     Command(String),
@@ -183,6 +187,7 @@ impl Register {
 
 #[derive(Default)]
 struct ScreenCache {
+    bufferline: Option<String>,
     size: Option<(u16, u16)>,
     origin: Option<(usize, usize)>,
     syntax_enabled: Option<bool>,
@@ -227,6 +232,7 @@ struct StoredBuffer {
 
 #[derive(Default)]
 struct BufferPicker {
+    panel: Option<code_tools::Panel>,
     diagnostics: bool,
     query: String,
     selected: usize,
@@ -288,6 +294,7 @@ fn path_identity(path: &Path) -> PathBuf {
 }
 
 struct Editor {
+    bufferline: bool,
     doc: Document,
     syntax: SyntaxEngine,
     slots: Vec<Option<StoredBuffer>>,
@@ -376,6 +383,7 @@ impl Editor {
             mason_picker: None,
             plugin_picker: None,
             hover_popup: None,
+            bufferline: false,
             help: help::State::default(),
             completion_menu: None,
             completion_pending: None,
@@ -421,7 +429,7 @@ impl Editor {
             prompt: None,
             last_search: None,
             search_highlight: false,
-            message: "NORMAL | i Insert | Space f f Open | Space f s Save | Space q q Quit".into(),
+            message: "NORMAL | F1 Context help | i Insert | Ctrl+P Buffers | :q Quit".into(),
             register: None,
             clipboard: Clipboard::new(),
             undo: Vec::new(),
@@ -505,6 +513,23 @@ impl Editor {
     }
 
     fn lsp_action(&mut self, action: &str) {
+        use lsp::Tool;
+        match action {
+            "references" => return self.request_tool(Tool::References),
+            "implementation" => return self.request_tool(Tool::Implementation),
+            "peek" => return self.request_tool(Tool::Peek),
+            "actions" => return self.request_tool(Tool::Actions),
+            "rename" => {
+                if self.symbol().is_empty() {
+                    self.message = "Place the cursor on a symbol".into();
+                } else {
+                    self.prompt = Some(Prompt::Rename(String::new()));
+                }
+                return;
+            }
+            _ => {}
+        }
+        self.lsp.cancel_navigation();
         let Some(path) = self.doc.path.as_ref() else {
             self.message = "LSP requires a named file".into();
             return;
@@ -852,6 +877,12 @@ impl Editor {
         for event in self.lsp.poll() {
             match event {
                 LspEvent::Status(text) => self.message = text,
+                LspEvent::Tool {
+                    context,
+                    tool,
+                    encoding,
+                    result,
+                } => self.receive_tool(context, tool, encoding, result),
                 LspEvent::Definition {
                     origin,
                     revision,
@@ -1421,6 +1452,7 @@ impl Editor {
             .unwrap_or(self.active_slot)
             .min(self.slots.len().saturating_sub(1));
         self.buffer_picker = Some(BufferPicker {
+            panel: None,
             diagnostics: false,
             query: String::new(),
             selected,
@@ -1485,6 +1517,9 @@ impl Editor {
     }
 
     fn picker_candidates(&self, picker: &BufferPicker) -> Vec<(usize, String)> {
+        if let Some(panel) = &picker.panel {
+            return panel.entries(&picker.query);
+        }
         if picker.diagnostics {
             self.lsp
                 .diagnostics(&self.doc)
@@ -1516,10 +1551,46 @@ impl Editor {
         let Some(picker) = self.buffer_picker.as_ref() else {
             return;
         };
+        let panel = picker.panel.as_ref();
+        if let Some(panel) = panel {
+            let control = key.modifiers == KeyModifiers::CONTROL;
+            if control && key.code == KeyCode::Char('g') {
+                self.buffer_picker = None;
+                self.message = "Cancelled".into();
+                return;
+            }
+            if matches!(key.code, KeyCode::Left | KeyCode::Right) {
+                if let Some(panel) = self.buffer_picker.as_mut().and_then(|p| p.panel.as_mut()) {
+                    panel.scroll_sideways(key.code == KeyCode::Right);
+                }
+                return;
+            }
+            let confirm = control && key.code == KeyCode::Char('y');
+            if (confirm || key.code == KeyCode::Enter)
+                && self.screen.size.is_some_and(|(cols, rows)| {
+                    finder_rect_for(cols, rows.saturating_sub(2) as usize).is_none()
+                })
+            {
+                return;
+            }
+            if panel.preview() {
+                if confirm {
+                    let panel = self.buffer_picker.take().unwrap().panel.unwrap();
+                    self.confirm_plan(panel);
+                    return;
+                }
+                if key.code == KeyCode::Enter {
+                    return;
+                }
+            }
+        }
         let entries = self.picker_candidates(picker);
         let count = entries.len();
         match key.code {
             KeyCode::Esc => {
+                if panel.is_some() {
+                    self.message = "Cancelled".into();
+                }
                 self.buffer_picker = None;
             }
             KeyCode::Enter => {
@@ -1527,14 +1598,32 @@ impl Editor {
                 let index = entries
                     .get(picker.selected.min(count.saturating_sub(1)))
                     .map(|(index, _)| *index);
-                self.buffer_picker = None;
+                let panel = self.buffer_picker.take().and_then(|p| p.panel);
                 if let Some(index) = index {
+                    if let Some(panel) = panel {
+                        self.choose_panel(panel, index);
+                        return;
+                    }
                     if diagnostics {
                         self.jump_diagnostic(index);
                         return;
                     }
                     self.switch_buffer(index);
                     self.return_to_editor_after_switch();
+                }
+            }
+            KeyCode::PageUp | KeyCode::PageDown => {
+                let step = self
+                    .screen
+                    .size
+                    .and_then(|(cols, rows)| finder_rect_for(cols, rows.saturating_sub(2) as usize))
+                    .map_or(5, |r| r.height.saturating_sub(5));
+                if let Some(picker) = &mut self.buffer_picker {
+                    picker.selected = if key.code == KeyCode::PageUp {
+                        picker.selected.saturating_sub(step)
+                    } else {
+                        (picker.selected + step).min(count.saturating_sub(1))
+                    };
                 }
             }
             KeyCode::Down | KeyCode::Tab => {
@@ -1815,6 +1904,9 @@ impl Editor {
     /// Bracketed paste arrives as one event instead of a stream of hotkeys.
     /// In Insert mode this is one undoable edit, even with multiline Unicode.
     fn pasted(&mut self, text: &str) {
+        if self.lsp.cancel_tools() {
+            self.message = "LSP request cancelled".into();
+        }
         let _ = self.lua.cancel_keys();
         self.dismiss_help();
         self.pasted_inner(text);
@@ -1842,7 +1934,10 @@ impl Editor {
                 .take_while(|ch| *ch != '\r' && *ch != '\n')
                 .filter(|ch| !ch.is_control());
             match &mut prompt {
-                Prompt::Open(value) | Prompt::SaveAs(value) | Prompt::Command(value) => {
+                Prompt::Rename(value)
+                | Prompt::Open(value)
+                | Prompt::SaveAs(value)
+                | Prompt::Command(value) => {
                     value.extend(input);
                 }
                 Prompt::Search(search) => {
@@ -2167,6 +2262,31 @@ impl Editor {
         }
         match prompt {
             Prompt::Search(search) => self.search_key(search, key),
+            Prompt::Rename(mut name) => {
+                match key.code {
+                    KeyCode::Enter => {
+                        if !name.trim().is_empty() && name != self.symbol() {
+                            self.request_tool(lsp::Tool::Rename(name));
+                        } else {
+                            self.message = "Rename cancelled".into();
+                        }
+                        return;
+                    }
+                    KeyCode::Backspace => {
+                        name.pop();
+                    }
+                    KeyCode::Char(c)
+                        if !key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                            && !c.is_control() =>
+                    {
+                        name.push(c)
+                    }
+                    _ => {}
+                }
+                self.prompt = Some(Prompt::Rename(name));
+            }
             Prompt::Quit => match key.code {
                 KeyCode::Char('y' | 'Y') => self.running = false,
                 KeyCode::Char('n' | 'N') => self.message = "Quit cancelled".into(),
@@ -2226,6 +2346,12 @@ impl Editor {
     }
 
     fn key(&mut self, key: KeyEvent, page_height: usize) {
+        if self.lsp.cancel_tools() {
+            self.message = "LSP request cancelled".into();
+        }
+        let page_height = page_height
+            .saturating_sub(usize::from(self.screen.bufferline.is_some()))
+            .max(1);
         if key.modifiers == KeyModifiers::ALT
             && self.visible_help().is_some()
             && self.prompt.is_none()
@@ -2604,6 +2730,9 @@ impl Editor {
         // restores its editing position, even when output arrives in chunks.
         queue!(output, Hide)?;
 
+        let physical_rows = rows;
+        let show_buffers = self.bufferline && rows >= 5;
+        let rows = rows - u16::from(show_buffers);
         let width = cols as usize;
         let height = rows.saturating_sub(2) as usize;
         let sidebar_width =
@@ -2630,7 +2759,8 @@ impl Editor {
         self.ensure_visible(text_width, pane_height);
         self.save_active_window();
 
-        let size_changed = self.screen.size != Some((cols, rows));
+        let size_changed = self.screen.size != Some((cols, rows))
+            || show_buffers != self.screen.bufferline.is_some();
         let viewport_changed = self.screen.origin != Some((self.scroll_row, self.scroll_col));
         let syntax_changed = self.screen.syntax_enabled != Some(self.syntax.enabled());
         let sidebar_changed = self.screen.sidebar_width != sidebar_width;
@@ -2661,6 +2791,11 @@ impl Editor {
             None => None,
         };
         let buffer_view = self.buffer_picker_view();
+        let tools = self
+            .buffer_picker
+            .as_ref()
+            .and_then(|p| p.panel.as_ref())
+            .map(|p| (p.title, p.note.clone(), p.preview()));
         let picking_diagnostics = self.buffer_picker.as_ref().is_some_and(|p| p.diagnostics);
         let mason_view = self.mason_view();
         let plugin_view = self.plugin_view();
@@ -3102,8 +3237,9 @@ impl Editor {
             };
             let plugin_hint = self.plugin_status_hint();
             let issues = diagnostics::summary(self.lsp.diagnostics(&self.doc));
+            let hint = self.context_hint();
             let status = format!(
-                " {mark} Remacs [{mode}]{issues} | B {}/{}  ●{dirty}{save_hint}{plugin_hint} | {filename} | {language}{pane} | Ln {}, Col {} ",
+                " {mark} Remacs [{mode}]{issues}{hint} | B {}/{}  ●{dirty}{save_hint}{plugin_hint} | {filename} | {language}{pane} | Ln {}, Col {} ",
                 self.active_slot + 1, self.slots.len(),
                 self.doc.row + 1, self.doc.col + 1
             );
@@ -3117,7 +3253,7 @@ impl Editor {
                     .unwrap_or_else(|| "[No Name]".into());
                 fit_cells(
                     &format!(
-                        " ▶ W{}{issues}{plugin_hint} {}{filename} [{mode}] | Ln {}, Col {} ",
+                        " ▶ W{}{issues}{hint}{plugin_hint} {}{filename} [{mode}] | Ln {}, Col {} ",
                         self.windows[self.active_window].id,
                         if self.doc.dirty { "● " } else { "" },
                         self.doc.row + 1,
@@ -3149,8 +3285,13 @@ impl Editor {
                 self.screen.status = Some(status);
             }
         }
+        if show_buffers {
+            self.paint_bufferline(output, width, rows - 1)?;
+        }
+        let rows = physical_rows;
         if rows >= 1 {
             let message = match &self.prompt {
+                Some(Prompt::Rename(name)) => format!("Rename {} → {name}", self.symbol()),
                 Some(Prompt::SaveAs(name)) => format!("Save file: {name}"),
                 Some(Prompt::Open(name)) => format!("Find file: {name}"),
                 Some(Prompt::Command(command)) => format!(":{command}"),
@@ -3160,6 +3301,8 @@ impl Editor {
                 ),
                 None if self.mason_picker.is_some() =>
                     "MASON  ↑↓ Select · Enter Install · Ctrl+U Update · Ctrl+S Sync · Ctrl+R Update All".into(),
+                None if tools.is_some() && finder_rect.is_none() => "Enlarge terminal to review · Esc cancel".into(),
+                None if tools.is_some() => tools.as_ref().unwrap().1.clone(),
                 None if picking_diagnostics => "DIAGNOSTICS  Type to filter · ↑↓ Choose · Enter Jump · Esc Cancel".into(),
                 None if self.buffer_picker.is_some() =>
                     "BUFFERS  Type to filter · ↑↓ Choose · Enter Switch · Esc Cancel".into(),
@@ -3220,7 +3363,9 @@ impl Editor {
                     output,
                     rect,
                     finder,
-                    if picking_diagnostics {
+                    if let Some((title, _, preview)) = &tools {
+                        PickerKind::Tools(title, *preview)
+                    } else if picking_diagnostics {
                         PickerKind::Diagnostics
                     } else {
                         PickerKind::Buffers
@@ -3251,6 +3396,10 @@ impl Editor {
                 let (x, y) = self.terminals.get(kind).unwrap().cursor(rect);
                 (x as usize, y)
             }
+            Some(Prompt::Rename(name)) => (
+                UnicodeWidthStr::width(format!("Rename {} → {name}", self.symbol()).as_str()),
+                rows.saturating_sub(1),
+            ),
             Some(Prompt::SaveAs(name)) => (
                 "Save file: ".len() + name.chars().count(),
                 rows.saturating_sub(1),
@@ -3290,7 +3439,7 @@ impl Editor {
                 Show
             )?;
         }
-        self.screen.size = Some((cols, rows));
+        self.screen.size = Some((cols, rows - u16::from(show_buffers)));
         self.screen.origin = Some((self.scroll_row, self.scroll_col));
         self.screen.syntax_enabled = Some(self.syntax.enabled());
         self.screen.sidebar_width = sidebar_width;
@@ -3605,7 +3754,7 @@ fn main() -> io::Result<()> {
     let mut args = env::args().skip(1);
     let path = args.next();
     if matches!(path.as_deref(), Some("--help") | Some("-h")) {
-        println!("Remacs — minimal modal terminal editor\nUsage: remacs [file]\nDefaults: SPC f f Open | SPC f s Save | SPC q q Quit | :leader / :winmod Key settings\nInsert: i | Normal: Esc | Commands: :w :q :q!");
+        println!("Remacs — minimal modal terminal editor\nUsage: remacs [file]\nDefaults: SPC f f Open | SPC f s Save | SPC q q Quit | :leader / :winmod Key settings\nInsert: i | Normal: Esc | F1 Context help | Commands: :w :q :q!");
         return Ok(());
     }
     if matches!(path.as_deref(), Some("--version") | Some("-V")) {
@@ -5361,6 +5510,7 @@ mod tests {
     fn pasted_search_query_is_literal_bounded_and_selects_first_match() {
         let mut editor = Editor::new(Document::empty());
         editor.buffer_picker = Some(BufferPicker {
+            panel: None,
             diagnostics: false,
             query: "a".into(),
             selected: 4,
@@ -5684,6 +5834,7 @@ mod tests {
     #[test]
     #[ignore = "run in CI with rustup component add rust-analyzer rust-src"]
     fn actual_rust_analyzer_editor_completion_can_be_selected_rendered_and_undone() {
+        let _server = crate::lsp::analyzer_test_guard();
         let root = temporary_buffer_project();
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("Cargo.toml"),

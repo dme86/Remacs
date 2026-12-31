@@ -449,6 +449,14 @@ impl LuaRuntime {
             .unwrap_or_default()
     }
 
+    pub fn shortcuts(&self) -> mlua::Result<std::collections::HashMap<String, String>> {
+        self.reset_budget();
+        self.api()?
+            .get::<Table>("keymap")?
+            .get::<Function>("shortcuts")?
+            .call("normal")
+    }
+
     pub fn leader_label(&self) -> String {
         self.reset_budget();
         let key = self

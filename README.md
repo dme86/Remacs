@@ -59,6 +59,10 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Select function (Tree-sitter) | **`vaf`** or **`SPC v f`** |
 | Diagnostics list / current line | **`SPC l d`** or **`:diagnostics`** / **`gl`** |
 | Next / previous diagnostic | **`]d`** / **`[d`** |
+| Context help and searchable actions | **F1**, **`SPC ?`** or **`:help`** |
+| Find references / go to implementation | **`gr`** / **`gi`** |
+| Peek at definition | **`gD`** (uppercase D) |
+| Rename symbol / code actions | **`SPC c r`** / **`SPC c a`** |
 | LSP definition and hover | **`gd`** and **`K`** |
 | Function signature and argument help | Automatic in calls, **Ctrl+K** in Insert mode or **`:signature`** |
 | Scroll documentation / cycle overloads | **Alt+↑/↓** / **Alt+[** and **Alt+]** |
@@ -75,6 +79,7 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Next / previous buffer | **`Alt+n`** / **`Alt+p`**, **`Ctrl+PageDown`** / **`Ctrl+PageUp`** or `SPC b n/p` |
 | Focus split left / down / up / right | Hold **Alt** and press **h / j / k / l** |
 | Split below / to the right | **Alt+s** / **Alt+d** |
+| Toggle the buffer line | **`SPC b t`** or **`:bufferline`** |
 | Toggle last buffer | **`SPC b l`** |
 | Close current buffer (only if saved) | **`SPC b d`** |
 | Split vertically (side by side) | **`SPC w v`**, **`Ctrl+W v`** or **`Ctrl+X 3`** |
@@ -386,6 +391,49 @@ background, initializes, opens the current file and processes changes without
 blocking the editor. `gd` works across files and reuses already-open buffers.
 `K` opens documentation next to the cursor in the focused window.
 
+### What can I do here?
+
+Place the cursor on a call and press **F1** in Normal mode. If your terminal
+uses F1 for something else, try **`SPC ?`** or **`:help`**. Type part of a
+command description to narrow the list, use **↑/↓** to select an action,
+then press **Enter** to run it. **Esc** returns to the editor.
+
+The status line hints at actions on likely calls and lines with diagnostics.
+Opening help checks the syntax around the cursor, the connected server's
+capabilities, the current diagnostics and open windows. A diagnostic moves
+quick fixes to the top. On a declaration, references take priority. The
+shortcuts reflect your Lua mappings and current leader. Without a connected
+server the menu still offers local editing, window and buffer commands.
+Language-server capabilities describe supported requests. Specific symbols
+may have no results.
+
+| Normal mode | What happens |
+| --- | --- |
+| `gr` | Search references returned by the server, excluding the declaration. Press Enter to visit a match. |
+| `gi` | Jump to a single implementation or choose among several. |
+| `gD` | Read up to 100 lines around the first definition in a popup. The editor uses unsaved text from open buffers. Enter jumps to the definition, Esc keeps your position. |
+| `SPC c r` | Type a new symbol name and press Enter to request a workspace rename. |
+| `SPC c a` | Choose a server-provided fix or refactoring at the cursor. |
+
+**Ctrl+O** returns from a jump. In the popups, **PageUp/PageDown** move by
+a page and **←/→** reveal long lines. A new keystroke cancels a pending code
+tool request. Wait for the result before typing a filter.
+
+### Reviewing changes
+
+Rename and text-based code actions open a preview grouped by file. **Ctrl+Y**
+applies the entire preview, including rows hidden by a filter. **Esc** or
+**Ctrl+G** cancels. Remacs checks the targets before applying, keeps the
+current window focused and opens additional files as modified buffers.
+Use **`u`** once in each affected buffer to undo. **`:wa`** writes all changed
+named buffers, including any earlier edits.
+
+The preview accepts local UTF-8 text edits within the server's workspace.
+Overlapping ranges, stale document versions, file operations and actions
+requiring external commands are unsupported. Remacs limits a preview to
+512 files, 20,000 rows and 32 MiB of combined source and replacement text.
+Unopened files must be at most 8 MiB each.
+
 ### Function help
 
 In a Lua file with LuaLS installed, try typing `requ`. Highlight `require` in
@@ -550,6 +598,12 @@ cursor, scroll position, and undo/redo history**. Opening another file
 from the tree, the fuzzy finder, `SPC f f`, or `:e FILE` leaves the old
 buffer intact. Opening a file already in the buffer list switches back to
 that same buffer rather than rereading the file and losing edits.
+
+Use **`SPC b t`** or **`:bufferline`** to toggle a compact list of open
+buffers above the minibuffer. It marks the active buffer with `▶` and unsaved
+changes with `●`. The current buffer stays visible on narrow screens.
+The line defaults to off. To enable it on startup, add
+`remacs.commands.run("bufferline", "on")` to `init.lua`.
 
 **`Ctrl+P`** opens the same centered, fuzzy-searchable buffer popup as **`SPC b b`**.
 The previously used buffer is preselected, so **`Ctrl+P`, `Enter`** quickly
@@ -749,10 +803,11 @@ The embedded grammars have their own third-party licenses; see
 modes, basic motions, search and replace, line yank/delete/paste, snapshot-based undo/redo,
 Doom-inspired leader shortcuts, hybrid relative line numbers, current-line highlighting,
 built-in syntax highlighting, multiple buffers, nested split windows, persistent jumps and marks,
-native clipboard integration, asynchronous LSP diagnostics, definition, hover, signature help and completion, a Lua server
+native clipboard integration, context help, asynchronous LSP diagnostics, navigation,
+rename, text-based code actions, hover, signature help and completion, a Lua server
 manager, a file finder, floating terminals, status line, and minibuffer.
 
-**Not yet included:** LSP refactoring, tabs, mouse support or menus. This release is not
+**Not yet included:** LSP file operations, tab pages or mouse support. This release is not
 intended to replace a full-featured editor yet. Undo currently keeps up to 100 in-memory whole-document snapshots;
 some complex Unicode grapheme clusters and control sequences need more work.
 

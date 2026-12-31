@@ -213,6 +213,64 @@ fn byte_offset(doc: &Document) -> usize {
             .sum::<usize>()
 }
 
+/// Only parse on explicit help requests. Keep the on-screen hint cheap.
+pub fn cursor_context(doc: &Document) -> Option<(&'static str, bool)> {
+    let language = grammar(doc.path.as_ref()?)?;
+    if doc.lines.iter().map(|l| l.len() + 1).sum::<usize>() > 512 * 1024 {
+        return None;
+    }
+    let source = doc
+        .lines
+        .iter()
+        .map(|l| l.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut parser = Parser::new();
+    parser.set_language(&language).ok()?;
+    let tree = parser.parse(&source, None)?;
+    let byte = byte_offset(doc);
+    let mut node = tree
+        .root_node()
+        .named_descendant_for_byte_range(byte, byte + 1)?;
+    let inside = selection_node(node).is_some();
+    let mut kind = "Symbol";
+    loop {
+        let name = node.kind();
+        if name.contains("comment") || name.contains("string") {
+            return Some(("Text", inside));
+        }
+        let covers = |field| {
+            node.child_by_field_name(field)
+                .is_some_and(|child| child.byte_range().contains(&byte))
+        };
+        if function_kind(name) && covers("name") {
+            kind = "Function declaration";
+        }
+        if matches!(
+            name,
+            "call_expression"
+                | "call"
+                | "function_call"
+                | "method_invocation"
+                | "invocation_expression"
+                | "method_call_expression"
+        ) && (covers("function")
+            || covers("method")
+            || covers("name")
+            || node
+                .named_child(0)
+                .is_some_and(|c| c.byte_range().contains(&byte)))
+        {
+            kind = "Function call";
+        }
+        let Some(parent) = node.parent() else {
+            break;
+        };
+        node = parent;
+    }
+    Some((kind, inside))
+}
+
 /// Find the *innermost* function surrounding the cursor.
 pub fn around_function(doc: &Document) -> Result<Option<TextRange>, String> {
     let Some(path) = doc.path.as_ref() else {

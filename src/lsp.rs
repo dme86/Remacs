@@ -16,6 +16,16 @@ use url::Url;
 
 use crate::lsp_plugin::ServerConfig;
 
+// These integration tests each start a full server and Cargo workspace.
+// Keep the peak memory and number of child processes bounded on CI runners.
+#[cfg(test)]
+pub(super) fn analyzer_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static SERVER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SERVER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 const MAX_FRAME: usize = 8 * 1024 * 1024;
 const MAX_HEADER: usize = 16 * 1024;
 const MAX_EVENTS_PER_TICK: usize = 128;
@@ -91,7 +101,7 @@ fn uri(path: &Path) -> io::Result<String> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid file URI"))
 }
 
-fn path_from_uri(uri: &str) -> Option<PathBuf> {
+pub(super) fn path_from_uri(uri: &str) -> Option<PathBuf> {
     Url::parse(uri).ok()?.to_file_path().ok()
 }
 
@@ -217,8 +227,44 @@ pub fn write_frame(writer: &mut impl Write, message: &Value) -> io::Result<()> {
     writer.flush()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tool {
+    References,
+    Implementation,
+    Peek,
+    Rename(String),
+    Actions,
+    ResolveAction(Box<Value>),
+}
+
+impl Tool {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::References => "textDocument/references",
+            Self::Implementation => "textDocument/implementation",
+            Self::Peek => "textDocument/definition",
+            Self::Rename(_) => "textDocument/rename",
+            Self::Actions => "textDocument/codeAction",
+            Self::ResolveAction(_) => "codeAction/resolve",
+        }
+    }
+
+    fn supported(&self, caps: &Value) -> bool {
+        let provider = match self {
+            Self::References => "referencesProvider",
+            Self::Implementation => "implementationProvider",
+            Self::Peek => "definitionProvider",
+            Self::Rename(_) => "renameProvider",
+            Self::Actions => "codeActionProvider",
+            Self::ResolveAction(_) => return caps["codeActionProvider"]["resolveProvider"] == true,
+        };
+        caps[provider] == true || caps[provider].is_object()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RequestKind {
+    Tool(Tool),
     Definition,
     Hover,
     Signature,
@@ -235,6 +281,12 @@ pub struct Target {
 }
 
 pub enum Event {
+    Tool {
+        context: crate::CompletionContext,
+        tool: Tool,
+        encoding: Encoding,
+        result: Value,
+    },
     Signature {
         context: crate::CompletionContext,
         help: Option<crate::help::Book>,
@@ -356,6 +408,7 @@ fn diagnostics(items: &[Value], text: &str, encoding: Encoding) -> Vec<Diagnosti
 }
 
 struct Synced {
+    raw_diagnostics: Vec<Value>,
     diagnostics: Vec<Diagnostic>,
     revision: u64,
     version: i64,
@@ -397,6 +450,7 @@ struct Server {
     completion_supported: bool,
     resolve_supported: bool,
     signature_supported: bool,
+    capabilities: Value,
     encoding: Encoding,
     documents: HashMap<PathBuf, Synced>,
     deferred: Vec<Requested>,
@@ -475,6 +529,7 @@ impl Server {
             save_text: None,
             completion_supported: false,
             signature_supported: false,
+            capabilities: Value::Null,
             resolve_supported: false,
             encoding: Encoding::Utf16,
             documents: HashMap::new(),
@@ -493,11 +548,22 @@ impl Server {
                     .map(|name| name.to_string_lossy().into_owned()).unwrap_or_default() }],
                 "capabilities": {
                     "general": {"positionEncodings": ["utf-16"]},
-                    "workspace": {"configuration": true, "workspaceFolders": true},
+                    "workspace": {"configuration": true, "workspaceFolders": true, "workspaceEdit":{"documentChanges":true}},
                     "textDocument": {
                         "synchronization": {"didSave": true},
                         "publishDiagnostics": {"versionSupport": true},
                         "definition": {"linkSupport": true},
+                        "implementation": {"linkSupport": true},
+                        "references": {},
+                        "rename": {},
+                        "codeAction": {
+                            "dataSupport": true,
+                            "resolveSupport": {"properties":["edit"]},
+                            "codeActionLiteralSupport": {"codeActionKind": {
+                                "valueSet":["", "quickfix","refactor","refactor.extract",
+                                    "refactor.inline","refactor.rewrite","source","source.organizeImports"]
+                            }}
+                        },
                         "hover": {"contentFormat": ["markdown", "plaintext"]},
                         "signatureHelp": {
                             "signatureInformation": {
@@ -612,10 +678,12 @@ impl Server {
     fn expire_requests(&mut self) -> bool {
         let now = Instant::now();
         let expired = self.waiting.values().any(|request| {
-            matches!(request.kind, RequestKind::Definition | RequestKind::Hover)
-                && request
-                    .sent_at
-                    .is_some_and(|sent| now.duration_since(sent) >= REQUEST_TIMEOUT)
+            matches!(
+                request.kind,
+                RequestKind::Definition | RequestKind::Hover | RequestKind::Tool(_)
+            ) && request
+                .sent_at
+                .is_some_and(|sent| now.duration_since(sent) >= REQUEST_TIMEOUT)
         });
         self.cancel_requests(|request| {
             request
@@ -646,11 +714,12 @@ impl Server {
             return;
         }
         if let Some(items) = params["diagnostics"].as_array() {
+            doc.raw_diagnostics = items.iter().take(2000).cloned().collect();
             doc.diagnostics = diagnostics(items, &doc.text, self.encoding);
         }
     }
 
-    fn handle_message(&mut self, message: Value) -> Vec<Event> {
+    fn handle_message(&mut self, mut message: Value) -> Vec<Event> {
         let mut events = Vec::new();
         if message.get("method").is_some() {
             if message.get("id").is_some() {
@@ -670,6 +739,7 @@ impl Server {
                 return events;
             }
             let cap = &message["result"]["capabilities"];
+            self.capabilities = cap.clone();
             self.encoding = Encoding::from_server(cap);
             self.resolve_supported = cap["completionProvider"]["resolveProvider"] == true;
             self.signature_supported = cap["signatureHelpProvider"].is_object();
@@ -726,6 +796,18 @@ impl Server {
                     .retain(|request| request.kind != RequestKind::Completion);
             }
             events.push(Event::Status("Language server connected".into()));
+            self.deferred.retain(|req| {
+                if let RequestKind::Tool(tool) = &req.kind {
+                    if !tool.supported(cap) {
+                        events.push(Event::Status(format!(
+                            "Server does not support {}",
+                            tool.method()
+                        )));
+                        return false;
+                    }
+                }
+                true
+            });
             return events;
         }
         let Some(request) = self.waiting.remove(&id) else {
@@ -788,6 +870,28 @@ impl Server {
                 return events;
             }
             events.push(Event::Status(format!("LSP request failed: {error}")));
+            return events;
+        }
+        if let RequestKind::Tool(tool) = &request.kind {
+            if matches!(tool, Tool::Peek | Tool::References | Tool::Implementation)
+                && (result.is_null() || result.as_array().is_some_and(Vec::is_empty))
+                && request.attempts < MAX_INITIAL_EMPTY_RETRIES
+                && self
+                    .initialized_at
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(8))
+            {
+                self.defer_retry(request);
+                return events;
+            }
+            events.push(Event::Tool {
+                context: request.context(),
+                tool: tool.clone(),
+                encoding: self.encoding,
+                result: message
+                    .get_mut("result")
+                    .map(Value::take)
+                    .unwrap_or_default(),
+            });
             return events;
         }
         let target = if request.kind == RequestKind::Definition {
@@ -862,6 +966,7 @@ impl Server {
                 // request coordinates and stale-response checks without
                 // inventing a server version or sending an unwanted change.
                 previous.diagnostics.clear();
+                previous.raw_diagnostics.clear();
                 previous.revision = revision;
                 previous.text = new_text;
                 self.cancel_requests(|request| {
@@ -901,6 +1006,7 @@ impl Server {
         self.documents.insert(
             path,
             Synced {
+                raw_diagnostics: Vec::new(),
                 diagnostics: Vec::new(),
                 revision,
                 version,
@@ -950,7 +1056,8 @@ impl Server {
                 .chars()
                 .collect();
             let character = character_offset(&line, request.character, self.encoding);
-            let method = match request.kind {
+            let method = match &request.kind {
+                RequestKind::Tool(tool) => tool.method(),
                 RequestKind::Definition => "textDocument/definition",
                 RequestKind::Hover => "textDocument/hover",
                 RequestKind::Signature => "textDocument/signatureHelp",
@@ -966,6 +1073,32 @@ impl Server {
             });
             if request.kind == RequestKind::Completion {
                 payload["params"]["context"] = json!({"triggerKind":1});
+            }
+            if let RequestKind::Tool(tool) = &request.kind {
+                let params = &mut payload["params"];
+                match tool {
+                    Tool::References => params["context"] = json!({"includeDeclaration": false}),
+                    Tool::Rename(name) => params["newName"] = json!(name),
+                    Tool::ResolveAction(action) => *params = (**action).clone(),
+                    Tool::Actions => {
+                        let position = params.as_object_mut().unwrap().remove("position").unwrap();
+                        params["range"] = json!({"start":position,"end":position});
+                        let row = request.row as u64;
+                        let diagnostics: Vec<_> = doc
+                            .raw_diagnostics
+                            .iter()
+                            .filter(|d| {
+                                let range = &d["range"];
+                                range["start"]["line"]
+                                    .as_u64()
+                                    .is_some_and(|start| start <= row)
+                                    && range["end"]["line"].as_u64().is_some_and(|end| row <= end)
+                            })
+                            .collect();
+                        params["context"] = json!({"diagnostics":diagnostics,"triggerKind":1});
+                    }
+                    _ => {}
+                }
             }
             match self.send(payload) {
                 Ok(()) => {
@@ -1051,6 +1184,36 @@ impl Manager {
         }
     }
 
+    pub fn capabilities(&self, path: &Path) -> Option<&Value> {
+        let key = self.paths.get(path).map_or(path, PathBuf::as_path);
+        self.servers
+            .values()
+            .find(|s| s.documents.contains_key(key))
+            .map(|s| &s.capabilities)
+    }
+
+    pub fn document_version(&self, origin: &Path, path: &Path) -> Option<i64> {
+        let key = self.paths.get(origin).map_or(origin, PathBuf::as_path);
+        self.servers
+            .values()
+            .find(|s| s.documents.contains_key(key))?
+            .documents
+            .get(path)
+            .map(|d| d.version)
+    }
+
+    pub fn cancel_tools(&mut self) -> bool {
+        let mut cancelled = false;
+        for server in self.servers.values_mut() {
+            server.cancel_requests(|r| {
+                let tool = matches!(r.kind, RequestKind::Tool(_));
+                cancelled |= tool;
+                tool
+            });
+        }
+        cancelled
+    }
+
     pub fn cancel_signature(&mut self) {
         for server in self.servers.values_mut() {
             server.cancel_requests(|r| r.kind == RequestKind::Signature);
@@ -1076,7 +1239,10 @@ impl Manager {
             server.cancel_requests(|request| {
                 matches!(
                     request.kind,
-                    RequestKind::Definition | RequestKind::Hover | RequestKind::Signature
+                    RequestKind::Definition
+                        | RequestKind::Hover
+                        | RequestKind::Signature
+                        | RequestKind::Tool(_)
                 )
             });
         }
@@ -1166,6 +1332,14 @@ impl Manager {
         let Some(server) = self.ensure(config)? else {
             return Ok(false);
         };
+        if let RequestKind::Tool(tool) = &kind {
+            if server.ready && !tool.supported(&server.capabilities) {
+                return Err(io::Error::other(format!(
+                    "Server does not support {}",
+                    tool.method()
+                )));
+            }
+        }
         if kind == RequestKind::Signature && server.ready && !server.signature_supported {
             return Ok(false);
         }
@@ -1283,7 +1457,7 @@ impl Manager {
     }
 }
 
-fn parse_definition(result: &Value, encoding: Encoding) -> Option<Target> {
+pub(super) fn parse_definition(result: &Value, encoding: Encoding) -> Option<Target> {
     let item = if let Some(items) = result.as_array() {
         items.first()?
     } else {
@@ -1358,6 +1532,7 @@ mod tests {
                 completion_supported: true,
                 resolve_supported: false,
                 signature_supported: false,
+                capabilities: Value::Null,
                 encoding: Encoding::Utf16,
                 documents: HashMap::new(),
                 deferred: Vec::new(),
@@ -1385,6 +1560,7 @@ mod tests {
         server.documents.insert(
             request.origin.clone(),
             Synced {
+                raw_diagnostics: Vec::new(),
                 diagnostics: Vec::new(),
                 revision: request.revision,
                 version: 1,
@@ -1409,6 +1585,38 @@ mod tests {
             server,
         );
         (manager, config)
+    }
+
+    #[test]
+    fn tools_use_diagnostic_context_and_resolve_without_editor_positions() {
+        let (mut server, outgoing) = test_server(16);
+        let mut req = requested(2);
+        req.kind = RequestKind::Tool(Tool::Actions);
+        req.character = 1;
+        open_request_document(&mut server, &req);
+        let uri = uri(&req.origin).unwrap();
+        let issue = json!({"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":3}},"message":"name", "data":{"id":42}});
+        server.publish_diagnostics(&json!({"uri":uri,"diagnostics":[issue]}));
+        server.queue_request(req.clone());
+        server.flush_requests().unwrap();
+        let action = outgoing.try_recv().unwrap();
+        assert_eq!(action["method"], "textDocument/codeAction");
+        assert_eq!(action["params"]["context"]["diagnostics"], json!([issue]));
+        assert_eq!(
+            action["params"]["range"]["start"],
+            json!({"line":0,"character":1})
+        );
+        assert!(action["params"].get("position").is_none());
+        let item = json!({"title":"Fix name","data":42});
+        req.kind = RequestKind::Tool(Tool::ResolveAction(Box::new(item.clone())));
+        server.queue_request(req);
+        server.flush_requests().unwrap();
+        let resolve = outgoing.try_recv().unwrap();
+        assert_eq!(resolve["method"], "codeAction/resolve");
+        assert_eq!(resolve["params"], item);
+        let (mut manager, _) = manager_with_server(server);
+        manager.cancel_tools();
+        assert!(manager.servers.values().all(|s| s.waiting.is_empty()));
     }
 
     #[test]
@@ -2125,6 +2333,7 @@ mod tests {
     #[test]
     #[ignore = "requires rust-analyzer and rust-src"]
     fn actual_rust_analyzer_publishes_syntax_diagnostic_and_edit_invalidates_it() {
+        let _server = crate::lsp::analyzer_test_guard();
         let root =
             std::env::temp_dir().join(format!("remacs-ra-diagnostics-{}", std::process::id()));
         std::fs::create_dir_all(root.join("src")).unwrap();
@@ -2177,6 +2386,7 @@ mod tests {
     #[test]
     #[ignore = "run in CI with rustup component add rust-analyzer rust-src"]
     fn actual_rust_analyzer_resolves_definition() {
+        let _server = crate::lsp::analyzer_test_guard();
         use std::time::{Duration, Instant};
         let root = std::env::temp_dir().join(format!(
             "remacs-ra-integration-{}-{}",
@@ -2265,6 +2475,7 @@ mod tests {
     #[test]
     #[ignore = "run in CI with rustup component add rust-analyzer rust-src"]
     fn actual_rust_analyzer_completes_symbol() {
+        let _server = crate::lsp::analyzer_test_guard();
         let root = std::env::temp_dir().join(format!(
             "remacs-ra-completion-{}-{}",
             std::process::id(),

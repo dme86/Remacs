@@ -133,6 +133,14 @@ for keys, name in pairs({
   ["x"] = "delete_char", ["p"] = "paste", [":"] = "command_prompt",
 }) do bind("normal", keys, name) end
 
+command("help", "context_help")
+bind("normal", "f1", "help")
+bind("normal", "<leader> ?", "help")
+remacs.commands.add("bufferline", function(args)
+  remacs.core("bufferline", { args = args })
+end)
+bind("normal", "<leader> b t", "bufferline")
+
 remacs.commands.add("leader", function(args)
   if args ~= "" then remacs.keymap.set_leader(args) end
   remacs.message("Leader = " .. remacs.keymap.leader() .. "  ·  :leader space / :leader , / :leader f6")

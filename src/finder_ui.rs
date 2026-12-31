@@ -104,6 +104,7 @@ pub fn search_cursor(rect: Rect, query: &str) -> (u16, u16) {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickerKind {
+    Tools(&'static str, bool),
     Files,
     Buffers,
     Diagnostics,
@@ -181,7 +182,12 @@ impl Cache {
 
         for (row, painted) in self.painted.iter_mut().enumerate() {
             let (line, style) = if row == 0 {
+                let custom;
                 let title = match kind {
+                    PickerKind::Tools(name, _) => {
+                        custom = format!("─ {name} ");
+                        &custom as &str
+                    }
                     PickerKind::Files => "─ FIND FILES ",
                     PickerKind::Buffers => "─ SWITCH BUFFER ",
                     PickerKind::Diagnostics => "─ DIAGNOSTICS ",
@@ -212,6 +218,11 @@ impl Cache {
                 (format!("├{}┤", "─".repeat(interior)), Style::Border)
             } else if row == rect.height - 2 {
                 let label = match kind {
+                    PickerKind::Tools(_, true) => "  Ctrl+Y apply all · Esc cancel".into(),
+                    PickerKind::Tools(_, false) => format!(
+                        "  {} results · ↑↓ choose · Enter open · Esc cancel",
+                        finder.total_matches
+                    ),
                     PickerKind::Files => format!(
                         "  {} matches · {} indexed · ↑↓ choose · Enter open · Esc cancel",
                         finder.total_matches, finder.scanned
@@ -247,6 +258,7 @@ impl Cache {
                     Some(path) => format!("  {} {path}", if is_selected { '>' } else { ' ' }),
                     None if row == 3 && finder.matches.is_empty() && finder.query.is_empty() => {
                         match kind {
+                            PickerKind::Tools(_, _) => "  No matches".to_string(),
                             PickerKind::Files => "  No project files found".to_string(),
                             PickerKind::Diagnostics => "  No matching diagnostics".to_string(),
                             PickerKind::Buffers => "  No open buffers".to_string(),

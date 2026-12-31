@@ -492,6 +492,10 @@ impl Editor {
             "signature" => {
                 self.signature_action(&args.get::<Option<String>>("args")?.unwrap_or_default())
             }
+            "context_help" => self.context_help(),
+            "bufferline" => {
+                self.bufferline_action(&args.get::<Option<String>>("args")?.unwrap_or_default())
+            }
             "lsp" => self.lsp_action(&args.get::<String>("action")?),
             "lsp.definition" => self.lsp_action("definition"),
             "lsp.hover" => self.lsp_action("hover"),
@@ -908,7 +912,7 @@ impl Editor {
     }
 }
 
-fn push_snapshot(undo: &mut Vec<Snapshot>, snapshot: Snapshot) {
+pub(super) fn push_snapshot(undo: &mut Vec<Snapshot>, snapshot: Snapshot) {
     let incoming = snapshot.approx_bytes();
     let mut retained: usize = undo.iter().map(Snapshot::approx_bytes).sum();
     while !undo.is_empty()
@@ -919,7 +923,7 @@ fn push_snapshot(undo: &mut Vec<Snapshot>, snapshot: Snapshot) {
     undo.push(snapshot);
 }
 
-fn mutate_document(
+pub(super) fn mutate_document(
     doc: &mut Document,
     lines: Option<Vec<Vec<char>>>,
     text: Option<String>,
