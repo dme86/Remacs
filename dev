@@ -1,0 +1,18 @@
+#!/bin/sh
+# Keep the entire Cargo build (including intermediates) private to this run.
+set -eu
+build=$(mktemp -d "${TMPDIR:-/tmp}/remacs.XXXXXXXX")
+trap 'rm -rf -- "$build"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+export CARGO_TARGET_DIR="$build"
+export CARGO_BUILD_BUILD_DIR="$build"
+
+if [ "$#" -eq 0 ]; then
+    cargo fmt --check
+    cargo clippy --locked --all-targets -- -D warnings
+    cargo test --locked --all-targets
+else
+    cargo "$@"
+fi

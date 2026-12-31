@@ -106,6 +106,7 @@ pub fn search_cursor(rect: Rect, query: &str) -> (u16, u16) {
 pub enum PickerKind {
     Files,
     Buffers,
+    Diagnostics,
     Hover,
     Mason,
     Plugins,
@@ -183,6 +184,7 @@ impl Cache {
                 let title = match kind {
                     PickerKind::Files => "─ FIND FILES ",
                     PickerKind::Buffers => "─ SWITCH BUFFER ",
+                    PickerKind::Diagnostics => "─ DIAGNOSTICS ",
                     PickerKind::Hover => "─ LSP HOVER ",
                     PickerKind::Mason => "─ MASON · LANGUAGE SERVERS ",
                     PickerKind::Plugins => "─ PLUGINS ",
@@ -214,6 +216,10 @@ impl Cache {
                         "  {} matches · {} indexed · ↑↓ choose · Enter open · Esc cancel",
                         finder.total_matches, finder.scanned
                     ),
+                    PickerKind::Diagnostics => format!(
+                        "  {} matches · ↑↓ choose · Enter jump · Esc cancel",
+                        finder.total_matches
+                    ),
                     PickerKind::Buffers => format!(
                         "  {} matches · {} buffers · ↑↓ choose · Enter switch · Esc cancel",
                         finder.total_matches, finder.scanned
@@ -242,6 +248,7 @@ impl Cache {
                     None if row == 3 && finder.matches.is_empty() && finder.query.is_empty() => {
                         match kind {
                             PickerKind::Files => "  No project files found".to_string(),
+                            PickerKind::Diagnostics => "  No matching diagnostics".to_string(),
                             PickerKind::Buffers => "  No open buffers".to_string(),
                             PickerKind::Hover => "  No hover information".to_string(),
                             PickerKind::Mason => "  No configured language servers".to_string(),

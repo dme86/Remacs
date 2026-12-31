@@ -22,6 +22,8 @@ end)
 
 for _, name in ipairs({
   "save", "save_all", "quit", "open_prompt", "command_prompt",
+  "diagnostics", "diagnostic_next", "diagnostic_previous", "diagnostic_line",
+  "search_forward", "search_backward", "search_next", "search_previous",
   "buffer_picker", "buffer_next", "buffer_previous", "buffer_last",
   "select_function", "undo", "redo", "insert_mode", "append",
   "insert_home", "insert_end", "open_below", "open_above",
@@ -31,6 +33,7 @@ for _, name in ipairs({
   "visual_yank", "visual_delete", "scroll_down_half", "scroll_up_half",
   "scroll_down_page", "scroll_up_page", "jump_back", "jump_forward",
   "change_back", "change_forward", "cancel", "normal_mode", "jumps", "changes",
+  "window_hsplit", "window_up", "window_down", "window_taller", "window_shorter",
   "window_split", "window_next", "window_previous", "window_left", "window_right",
   "window_close", "window_only", "window_grow", "window_shrink", "window_equalize",
 }) do
@@ -42,9 +45,11 @@ remacs.commands.add("buffer_close", function(_, context)
 end)
 
 -- Command-minibuffer aliases share the same registry as user commands.
-remacs.commands.add("w", function(args)
-  remacs.core("save", { path = args ~= "" and args or nil })
-end)
+for _, name in ipairs({ "w", "w!" }) do
+  remacs.commands.add(name, function(args)
+    remacs.core("save", { path = args ~= "" and args or nil, force = name == "w!" })
+  end)
+end
 for _, name in ipairs({ "wa", "wall" }) do command(name, "save_all") end
 command("q", "quit")
 command("q!", "quit_force")
@@ -66,17 +71,23 @@ for _, name in ipairs({ "vsplit", "vs" }) do
     remacs.core("window_split", { path = args ~= "" and args or nil })
   end)
 end
+for _, name in ipairs({ "split", "sp" }) do
+  remacs.commands.add(name, function(args)
+    remacs.core("window_hsplit", { path = args ~= "" and args or nil })
+  end)
+end
 command("only", "window_only")
 command("close", "window_close")
 remacs.commands.add("wincmd", function(args, context)
   local operation = {
-    v = "window_split", w = "window_next", W = "window_previous",
+    s = "window_hsplit", j = "window_down", k = "window_up",
+    ["+"] = "window_taller", ["-"] = "window_shorter", v = "window_split", w = "window_next", W = "window_previous",
     h = "window_left", l = "window_right", c = "window_close", o = "window_only",
     [">"] = "window_grow", ["<"] = "window_shrink", ["="] = "window_equalize",
   }
   local action = operation[args]
   if action then remacs.core(action, context)
-  else remacs.message("Usage: wincmd v|w|W|h|l|c|o|>|<|=") end
+  else remacs.message("Usage: wincmd s|v|w|W|h|j|k|l|c|o|>|<|+|-|=") end
 end)
 
 
@@ -85,7 +96,7 @@ for keys, name in pairs({
   ["ctrl-x ctrl-f"] = "open_prompt",
   ["ctrl-x ctrl-s"] = "save",
   ["ctrl-x ctrl-c"] = "quit",
-  ["ctrl-x 3"] = "window_split", ["ctrl-x o"] = "window_next",
+  ["ctrl-x 2"] = "window_hsplit", ["ctrl-x 3"] = "window_split", ["ctrl-x o"] = "window_next",
   ["ctrl-x 0"] = "window_close", ["ctrl-x 1"] = "window_only",
   ["ctrl-p"] = "buffer_picker",
   ["ctrl-g"] = "cancel",
@@ -110,12 +121,17 @@ for keys, name in pairs({
   ["v"] = "visual_mode", ["G"] = "last_line", ["g g"] = "first_line",
   ["g ;"] = "change_back", ["g ,"] = "change_forward",
   ["d d"] = "delete_line", ["y y"] = "yank_line",
+  ["] d"] = "diagnostic_next", ["[ d"] = "diagnostic_previous",
+  ["g l"] = "diagnostic_line", ["space l d"] = "diagnostics",
+  ["/"] = "search_forward", ["?"] = "search_backward",
+  ["n"] = "search_next", ["N"] = "search_previous",
   ["x"] = "delete_char", ["p"] = "paste", [":"] = "command_prompt",
 }) do bind("normal", keys, name) end
 
 -- Doom-style window leader and Vim's Ctrl+W use the same Lua commands.
 for keys, name in pairs({
-  v = "window_split", w = "window_next", W = "window_previous",
+  s = "window_hsplit", j = "window_down", k = "window_up",
+    ["+"] = "window_taller", ["-"] = "window_shorter", v = "window_split", w = "window_next", W = "window_previous",
   h = "window_left", l = "window_right", c = "window_close", o = "window_only",
   [">"] = "window_grow", ["<"] = "window_shrink", ["="] = "window_equalize",
 }) do

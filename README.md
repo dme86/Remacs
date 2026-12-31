@@ -24,8 +24,8 @@ Requires a recent stable Rust toolchain and a terminal on Linux or macOS.
 ```sh
 git clone https://github.com/dme86/Remacs.git
 cd Remacs
-cargo run -- README.md
-# or: cargo install --path . && remacs README.md
+./dev run --locked -- README.md
+# or: ./dev install --locked --path . && remacs README.md
 ```
 
 Open an existing file or pass a new filename to create it on first save.
@@ -43,6 +43,9 @@ shows incomplete sequences.
 | Insert mode | **`i`**, **`a`**, **`I`**, **`A`**, **`o`**, **`O`** |
 | Normal mode | **`Esc`** |
 | Move | **`h` / `j` / `k` / `l`**, arrows, **`w` / `b`**, optional count (e.g. **`5j`**, **`12k`**) |
+| Search forward / backward | **`/`** / **`?`** then text and **Enter** |
+| Repeat search / reverse direction | **`n`** / **`N`**, optionally with a count like **`3n`** |
+| Replace on this line or throughout the buffer | **`:s/old/new/g`** or **`:%s/old/new/g`** |
 | Beginning / end of line | **`0` / `$`** |
 | First / last line | **gg / G**, absolute jump via **42G** or **42gg** |
 | Go to line number | **`:42`**, then **Enter** (first nonblank on line 42) |
@@ -53,6 +56,8 @@ shows incomplete sequences.
 | Set local / global mark | **ma / mA** |
 | Jump to mark | **'a** (line) / **`a** (exact column), uppercase for cross-file |
 | Select function (Tree-sitter) | **`vaf`** or **`SPC v f`** |
+| Diagnostics list / current line | **`SPC l d`** or **`:diagnostics`** / **`gl`** |
+| Next / previous diagnostic | **`]d`** / **`[d`** |
 | LSP definition and hover (rust-analyzer) | **`gd`** and **`K`** |
 | Code completion (Insert mode) | Automatic, or **Ctrl+Space**; **↑/↓** choose, **Tab** accept |
 | Language-server manager | **`:mason`** or **`SPC l m`** |
@@ -68,6 +73,9 @@ shows incomplete sequences.
 | Toggle last buffer | **`SPC b l`** |
 | Close current buffer (only if saved) | **`SPC b d`** |
 | Split vertically (side by side) | **`SPC w v`**, **`Ctrl+W v`** or **`Ctrl+X 3`** |
+| Split horizontally (top and bottom) | **`SPC w s`**, **`Ctrl+W s`** or **`Ctrl+X 2`** |
+| Focus below / above | **`SPC w j`** / **`SPC w k`**, or **`Ctrl+W j`** / **`Ctrl+W k`** |
+| Grow / shrink height | **`SPC w +`** / **`SPC w -`**, or **`Ctrl+W +`** / **`Ctrl+W -`** |
 | Focus left / right window | **`SPC w h` / `SPC w l`**, or **`Ctrl+W h` / `Ctrl+W l`** |
 | Next / previous window | **Tab** cycles forward when the tree is hidden; **`SPC w w` / `SPC w W`**, **`Ctrl+W w` / `Ctrl+W W`**; **`Ctrl+X o`** cycles |
 | Close window / keep only this window | **`SPC w c` / `SPC w o`**, **`Ctrl+W c` / `Ctrl+W o`**, or **`Ctrl+X 0` / `Ctrl+X 1`** |
@@ -97,6 +105,37 @@ in Visual mode extends the selection. Return to a line-jump or scroll origin
 with `Ctrl+O` in Normal mode. Prompts, search fields, the file tree and floating
 terminals retain their own key handling.
 
+## Search the current buffer
+
+In Normal mode, type `/TODO` or `?TODO` to preview the next or previous hit.
+Search is literal, case-sensitive and limited to one line per match. It wraps
+around the buffer and includes unsaved edits. The current hit is highlighted.
+Press `Enter` to jump, or `Esc` / `Ctrl+G` to restore the cursor and scrolling.
+Only confirmed jumps in named buffers enter the jump history (`Ctrl+O`).
+
+Use `n` to continue in the original direction and `N` to go the other way.
+An empty query followed by `Enter` reuses the last pattern in the new direction.
+Press `Esc` in Normal mode to clear the highlight.
+
+## Replace text
+
+In Normal mode, type a command and press Enter. Each command creates a single
+undo step (`u`) and leaves the changes unsaved until you write the buffer.
+
+| Command | Result |
+| --- | --- |
+| `:s/old/new/` | Replace the first occurrence on the current line |
+| `:%s/old/new/g` | Replace all occurrences in this buffer |
+| `:%s//new/gi` | Reuse the last search, ignoring case |
+| `:%s#/tmp/app#/srv/app#g` | Use a different separator for paths |
+| `:%s/item-(\d+)/id-$1/gr` | Use a regular expression and a capture group |
+
+Patterns and replacements are literal by default. Add `g` for every match on
+each selected line, `i` to ignore case and `r` for Rust regex syntax with
+`$1` or `${name}` captures. An empty replacement deletes matches. Escape the
+delimiter with a backslash or choose another delimiter. Matches never cross
+line boundaries.
+
 ## System clipboard
 
 Remacs shares text with the **desktop clipboard** on macOS and Linux (Wayland/X11).
@@ -125,7 +164,7 @@ Remacs runs directly in Terminal.app, iTerm2, Alacritty, or `rst` on macOS.
 With a recent Rust toolchain installed:
 
 ```sh
-cargo install --path .
+./dev install --locked --path .
 remacs ~/Documents/notes.txt
 ```
 
@@ -301,6 +340,22 @@ background, initializes, opens the current file and processes changes without
 blocking the editor. `gd` works across files and reuses already-open buffers.
 `K` displays Markdown text in the existing centered Remacs popup.
 
+### Diagnostics
+
+When the server publishes diagnostics, the gutter shows the most severe entry
+on each line and the status line shows counts for errors (`E`), warnings (`W`),
+information (`I`) and hints (`H`). Press `gl` for messages on the current line.
+Use `]d` and `[d` to jump between locations, wrapping around the buffer.
+
+Open `:diagnostics` or press `SPC l d` to filter messages in the current buffer.
+Choose with the arrow keys and press Enter to jump. `Ctrl+O` returns to the
+previous location. Edits clear old diagnostics, and out-of-date versioned
+reports are ignored. Remacs accepts push diagnostics for open files and retains
+up to 2,000 entries per report. Servers that only offer pull diagnostics need
+a separate client request, which this version does not implement.
+
+### Completion
+
 Completion suggestions appear in a small dropdown at the cursor after a
 150 ms typing pause: after two identifier characters, a dot, or `::`.
 **Ctrl+Space** explicitly requests suggestions at any position. **Tab** accepts
@@ -335,8 +390,7 @@ unresponsive initialization is reported instead of staying stuck at startup.
 Workspace configuration is cached, so idle ticks and cursor motions do not
 repeat filesystem root discovery. Mason updates invalidate the cache.
 
-**Roadmap:** LSP Core covers definition, hover, completion and synchronization.
-Diagnostics and refactoring actions are follow-up milestones. Language servers and
+Refactoring actions remain on the roadmap. Language servers and
 keybindings remain configured in Lua; add more languages to your runtime copy of
 `plugins/mason.lua` and use `:reload mason`. GitHub Actions exercises a real rust-analyzer
 server on both Linux and macOS in addition to protocol unit tests.
@@ -444,6 +498,13 @@ inactive buffers; when none are dirty it shows `●0` and hides the save hint.
 These counters are kept ahead of the filename so they remain visible
 even in narrower terminals.
 
+Remacs checks for changes on disk before writing. If a file changed, disappeared
+or was created by another program, the write stops and the buffer stays open.
+This also applies to `:wq` and Save All. Save a separate copy with `:w NEWFILE`
+or explicitly overwrite with `:w!` (current file) or `:w! FILE` (Save As).
+Even a forced Save As refuses a path open in another buffer. This check does
+not lock files against concurrent writes.
+
 Use **`SPC b s`** in Normal mode (or **`:wa`** / **`:wall`**) to save
 **all modified, named buffers**, without switching files or losing their
 cursor, scroll, or undo state. If one write fails, Remacs continues saving
@@ -464,7 +525,13 @@ history to **100 steps or roughly 32 MiB per buffer**, whichever is smaller.
 For very large files, at least one undo snapshot is preserved even if it
 exceeds the limit. Incremental/delta-based undo is planned later.
 
-## Vertical split windows
+## Split windows
+
+Use **`SPC w s`**, **`Ctrl+W s`**, **`Ctrl+X 2`** or **`:split`** to open a view
+below the current one. Use **`SPC w j/k`** to move down or up. Each view has
+its own status line. Horizontal and vertical splits can be nested in any order.
+Grow or shrink the height by two rows with **`SPC w +`** / **`SPC w -`**.
+A count sets the number of rows to move.
 
 Use **`SPC w v`**, **`Ctrl+W v`** or **`Ctrl+X 3`** to split the current
 window into two side-by-side views. The new window starts with the same buffer
@@ -482,18 +549,19 @@ and terminal popups retain their own input handling.
 
 Each window keeps its own cursor and scroll position. Two windows displaying
 the same buffer share text, dirty state and undo history, so edits appear in
-both without creating duplicate files or conflicting copies. Several vertical
-windows can be opened. Small terminal sizes temporarily show fewer views while
+both without creating duplicate files or conflicting copies. Up to 16 windows
+can be opened. Small terminal sizes temporarily show fewer views while
 keeping the window layout and buffers available.
 
 **`SPC w >` / `SPC w <`** grow or shrink the focused window by five columns;
 a Normal-mode count such as **`10 SPC w >`** changes ten columns. **`SPC w =`**
-restores equal widths. **`SPC w c`** closes the current view, and **`SPC w o`**
+balances both dimensions. **`SPC w c`** closes the current view, and **`SPC w o`**
 keeps only that view. Closing a window retains its buffer, including unsaved
 edits; closing the final window is protected.
 
-The command minibuffer accepts **`:vsplit`** / **`:vs`**, optionally followed
-by a filename, plus **`:close`**, **`:only`** and **`:wincmd h|l|w|W|v|c|o|>|<|=`**.
+The command minibuffer accepts **`:vsplit`** / **`:vs`** and **`:split`** / **`:sp`**,
+optionally followed by a filename. Use **`:close`**, **`:only`** or **`:wincmd`**
+with the same final key as the corresponding **`Ctrl+W`** command.
 The existing **`:q`**, **`:q!`**, **`:wq`** and **`SPC q q`** still operate on
 the whole editor and retain their buffer-protection behavior. Prompts and active
 terminal popups retain their own input handling.
@@ -606,24 +674,32 @@ The embedded grammars have their own third-party licenses; see
 ## Scope
 
 **Included in v0.1:** opening, editing, and saving text; Vim-style Normal/Insert
-modes, basic motions, line yank/delete/paste, snapshot-based undo/redo,
+modes, basic motions, search and replace, line yank/delete/paste, snapshot-based undo/redo,
 Doom-inspired leader shortcuts, hybrid relative line numbers, current-line highlighting,
-built-in syntax highlighting, multiple buffers, vertical split windows, persistent jumps and marks,
-native clipboard integration, asynchronous LSP definition/hover/completion, a Lua server
+built-in syntax highlighting, multiple buffers, nested split windows, persistent jumps and marks,
+native clipboard integration, asynchronous LSP diagnostics/definition/hover/completion, a Lua server
 manager, a file finder, floating terminals, status line, and minibuffer.
 
-**Not yet included:** in-buffer text search, LSP diagnostics/refactoring,
-tabs, horizontal splits, mouse support, or menus. This release is not
+**Not yet included:** LSP refactoring, tabs, mouse support or menus. This release is not
 intended to replace a full-featured editor yet. Undo currently keeps up to 100 in-memory whole-document snapshots;
 some complex Unicode grapheme clusters and control sequences need more work.
 
 ## Development
 
 ```sh
-cargo fmt --check
-cargo test
-cargo clippy --all-targets -- -D warnings
+./dev                                  # format check, Clippy and tests
+./dev test --locked search::           # one group of tests
+./dev run --locked -- README.md        # try the editor
+./dev install --locked --path .        # keep the installed executable only
 ```
+
+`./dev` runs Cargo in a fresh temporary build directory and removes it on exit,
+including failed builds. The checks in a single run share dependencies.
+Separate invocations compile from scratch. Cargo's shared registry and installed
+commands are untouched by cleanup. For a faster edit/build loop, regular Cargo
+commands keep their usual `target/` directory. Run `cargo clean` in that checkout
+to remove it. Development and test profiles skip incremental caches and retain
+line numbers for backtraces.
 
 See [MicroEmacs](https://github.com/mittelmark/microemacs) for the historical
 inspiration. Remacs does not import MicroEmacs source code.

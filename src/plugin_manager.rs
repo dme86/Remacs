@@ -1567,7 +1567,9 @@ mod tests {
             second.remove("one").is_err(),
             "another instance's lock must be respected"
         );
-        drop(lock);
+        // A concurrent test may have forked with a copy of the descriptor.
+        // Release the simulated second instance's lock before retrying.
+        lock.unlock().unwrap();
         second.remove("one").unwrap();
         assert_eq!(read_manifest(&root).unwrap().plugins.len(), 1);
         assert!(first.queue("one", false).is_err());

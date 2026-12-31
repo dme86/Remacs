@@ -1,4 +1,4 @@
-//! Incremental rendering of the unfocused views in a vertical window layout.
+//! Incremental rendering of the unfocused views in a split window layout.
 //! Windows retain view coordinates; documents and undo histories stay shared.
 use super::*;
 use crate::windows::PaneRect;
@@ -11,7 +11,7 @@ pub(super) struct Cache {
 
 #[derive(Default)]
 struct PaneCache {
-    geometry: Option<(usize, usize, usize, usize, usize)>,
+    geometry: Option<(PaneRect, usize, usize)>,
     revision: Option<u64>,
     syntax_enabled: Option<bool>,
     syntax_name: String,
@@ -27,8 +27,17 @@ struct BufferSyntax {
 impl Cache {
     pub(super) fn invalidate_rows(&mut self, first: usize, height: usize) {
         for pane in self.panes.values_mut() {
-            for row in first..first.saturating_add(height).min(pane.lines.len()) {
-                pane.lines[row] = None;
+            let Some((rect, _, _)) = pane.geometry else {
+                continue;
+            };
+            for row in first..first.saturating_add(height) {
+                if let Some(local) = row.checked_sub(rect.y) {
+                    if local == pane.lines.len() {
+                        pane.status = None;
+                    } else if let Some(line) = pane.lines.get_mut(local) {
+                        *line = None;
+                    }
+                }
             }
         }
     }
@@ -45,8 +54,6 @@ impl Editor {
         &mut self,
         output: &mut impl Write,
         layout: &[PaneRect],
-        height: usize,
-        rows: u16,
         repaint_all: bool,
     ) -> io::Result<()> {
         let mut cache = std::mem::take(&mut self.screen.window_render);
@@ -63,6 +70,7 @@ impl Editor {
                 .iter()
                 .filter(|rect| rect.window != self.active_window)
             {
+                let height = rect.height.saturating_sub(1);
                 let window = &mut self.windows[rect.window];
                 let id = window.id;
                 let buffer_id = window.buffer_id;
@@ -106,9 +114,9 @@ impl Editor {
                     syntax,
                     pane,
                     View {
+                        diagnostics: self.lsp.diagnostics(doc),
                         rect: *rect,
                         height,
-                        rows,
                         id,
                         cursor_row,
                         cursor_col,
@@ -145,10 +153,10 @@ fn visible_origin(origin: usize, cursor: usize, size: usize) -> usize {
     }
 }
 
-struct View {
+struct View<'a> {
+    diagnostics: &'a [lsp::Diagnostic],
     rect: PaneRect,
     height: usize,
-    rows: u16,
     cursor_row: usize,
     cursor_col: usize,
     scroll_row: usize,
@@ -162,12 +170,12 @@ fn paint_pane(
     doc: &Document,
     syntax: &mut SyntaxEngine,
     cache: &mut PaneCache,
-    view: View,
+    view: View<'_>,
 ) -> io::Result<Vec<usize>> {
     let View {
+        diagnostics,
         rect,
         height,
-        rows,
         cursor_row,
         cursor_col,
         scroll_row,
@@ -177,7 +185,7 @@ fn paint_pane(
     } = view;
     let gutter = gutter_width(rect.width, doc.lines.len());
     let text_width = rect.width.saturating_sub(gutter);
-    let geometry = (rect.x, rect.width, height, scroll_row, scroll_col);
+    let geometry = (rect, scroll_row, scroll_col);
     let full = repaint_all
         || cache.geometry != Some(geometry)
         || cache.syntax_enabled != Some(syntax.enabled())
@@ -187,10 +195,12 @@ fn paint_pane(
     let mut touched = Vec::new();
     for (y, cached_line) in cache.lines.iter_mut().enumerate() {
         let index = y + scroll_row;
+        let y = y + rect.y;
         let line = doc.lines.get(index);
         let content = line.map(Vec::as_slice);
         let active = index == cursor_row && line.is_some();
-        let number = gutter_number(index, cursor_row, doc.lines.len(), gutter);
+        let mut number = gutter_number(index, cursor_row, doc.lines.len(), gutter);
+        let diagnostic_color = diagnostics::gutter(diagnostics, index, &mut number);
         let old = cached_line.as_ref();
         let paint = full
             || revision_changed
@@ -206,7 +216,11 @@ fn paint_pane(
                 output,
                 MoveTo(rect.x as u16, y as u16),
                 SetBackgroundColor(GUTTER_BG),
-                SetForegroundColor(if active { CURRENT_NUMBER_FG } else { GUTTER_FG }),
+                SetForegroundColor(diagnostic_color.unwrap_or(if active {
+                    CURRENT_NUMBER_FG
+                } else {
+                    GUTTER_FG
+                })),
                 Print(&number),
                 ResetColor
             )?;
@@ -250,7 +264,7 @@ fn paint_pane(
         });
         touched.push(y);
     }
-    if rows >= 2 {
+    if rect.height > 0 {
         let filename = doc
             .path
             .as_ref()
@@ -259,7 +273,8 @@ fn paint_pane(
             .unwrap_or_else(|| "[No Name]".into());
         let status = fit_cells(
             &format!(
-                " W{id} {}{filename} | Ln {}, Col {} ",
+                " W{id}{} {}{filename} | Ln {}, Col {} ",
+                diagnostics::summary(diagnostics),
                 if doc.dirty { "● " } else { "" },
                 cursor_row + 1,
                 cursor_col + 1
@@ -269,7 +284,7 @@ fn paint_pane(
         if cache.status.as_deref() != Some(status.as_str()) || full {
             queue!(
                 output,
-                MoveTo(rect.x as u16, rows - 2),
+                MoveTo(rect.x as u16, (rect.y + height) as u16),
                 SetBackgroundColor(Color::Rgb {
                     r: 43,
                     g: 44,
@@ -283,6 +298,7 @@ fn paint_pane(
                 Print(&status),
                 ResetColor
             )?;
+            touched.push(rect.y + height);
             cache.status = Some(status);
         }
     }

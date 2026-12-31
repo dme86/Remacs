@@ -1,5 +1,10 @@
 //! A small, Unicode-aware editable document. No upstream MicroEmacs code is used.
-use std::{fs, io, path::PathBuf};
+use std::{
+    fs,
+    hash::{DefaultHasher, Hasher},
+    io::{self, Read, Seek, Write},
+    path::PathBuf,
+};
 
 use crate::function_select::TextRange;
 
@@ -10,6 +15,9 @@ pub struct Document {
     pub col: usize,
     pub dirty: bool,
     pub revision: u64,
+    // Hash the original bytes, before newline normalization. None means the
+    // file did not exist when opened, even if the buffer is empty.
+    disk_hash: Option<u64>,
     newline: &'static str,
     syntax_invalid_from: Option<usize>,
 }
@@ -32,28 +40,82 @@ impl Document {
             col: 0,
             dirty: false,
             revision: 0,
+            disk_hash: None,
             newline,
             syntax_invalid_from: None,
         }
     }
 
     pub fn open(path: PathBuf) -> io::Result<Self> {
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        let mut document = match fs::read_to_string(&path) {
+            Ok(text) => {
+                let mut doc = Self::from_text(&text);
+                doc.disk_hash = Some(Self::fingerprint(text.as_bytes()));
+                doc
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::empty(),
             Err(error) => return Err(error),
         };
-        let mut document = Self::from_text(&text);
         document.path = Some(path);
         Ok(document)
     }
 
-    pub fn save(&mut self) -> io::Result<()> {
-        let path = self
-            .path
+    fn fingerprint(bytes: &[u8]) -> u64 {
+        let mut hash = DefaultHasher::new();
+        hash.write(bytes);
+        hash.finish()
+    }
+
+    pub fn save(&mut self, target: Option<PathBuf>, force: bool) -> io::Result<()> {
+        let path = target
             .as_ref()
+            .or(self.path.as_ref())
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no filename specified"))?;
-        fs::write(path, self.lsp_text())?;
+        let same_file = target.is_none()
+            || self
+                .path
+                .as_ref()
+                .is_some_and(|old| crate::path_identity(old) == crate::path_identity(path));
+        let expected = self.disk_hash.filter(|_| same_file);
+        let text = self.lsp_text();
+        let mut file = if force {
+            fs::File::create(path)?
+        } else if let Some(expected) = expected {
+            // Check and write through one handle, preserving symlinks and permissions.
+            let mut file = fs::File::options()
+                .read(true)
+                .write(true)
+                .open(path)
+                .map_err(|error| match error.kind() {
+                    io::ErrorKind::NotFound => {
+                        io::Error::other("File removed on disk (use :w! to recreate)")
+                    }
+                    _ => error,
+                })?;
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            if Self::fingerprint(&bytes) != expected {
+                return Err(io::Error::other(
+                    "File changed on disk (use :w! to overwrite)",
+                ));
+            }
+            file.rewind()?;
+            file
+        } else {
+            // Also covers Save As and files created by another editor after open.
+            fs::File::create_new(path).map_err(|error| match error.kind() {
+                io::ErrorKind::AlreadyExists => {
+                    io::Error::other("File exists (use :w! to overwrite)")
+                }
+                _ => error,
+            })?
+        };
+        file.write_all(text.as_bytes())?;
+        file.set_len(text.len() as u64)?;
+        self.disk_hash = Some(Self::fingerprint(text.as_bytes()));
+        if target.is_some() {
+            self.path = target;
+        }
         self.dirty = false;
         Ok(())
     }
