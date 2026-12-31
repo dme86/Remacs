@@ -2,6 +2,10 @@
 --   :luafile /absolute/path/to/Remacs/examples/init.lua
 -- Edit the file and use :reload /absolute/path/to/Remacs/examples/init.lua.
 
+-- Uncomment to customize the prefix and held window modifier.
+-- remacs.keymap.set_leader(",")        -- default: "space"
+-- remacs.keymap.set_winmod("ctrl-alt") -- default: "alt", or "off"
+
 -- This table survives reloading the configuration in the same editor session.
 remacs.state.example = remacs.state.example or { greetings = 0 }
 local state = remacs.state.example
@@ -12,7 +16,7 @@ remacs.commands.add("hello", function(args, context)
   remacs.message(string.format("Hello %s! (%d, buffer %s)",
     who, state.greetings, tostring(context.current)))
 end)
-remacs.keymap.set("normal", "space h", "hello")
+remacs.keymap.set("normal", "<leader> h", "hello")
 
 -- Read and replace a buffer as one undoable change. Lines contain Unicode text.
 remacs.commands.add("uppercase-buffer", function()
@@ -21,7 +25,7 @@ remacs.commands.add("uppercase-buffer", function()
   for i, line in ipairs(lines) do lines[i] = string.upper(line) end
   remacs.buffer.set_lines(id, lines)
 end)
-remacs.keymap.set("normal", "space U", "uppercase-buffer")
+remacs.keymap.set("normal", "<leader> U", "uppercase-buffer")
 
 -- Register a hook with a stable ID so loading this file repeatedly replaces it.
 remacs.hooks.add("buffer_saved", "example.saved", function(event)
@@ -29,14 +33,14 @@ remacs.hooks.add("buffer_saved", "example.saved", function(event)
 end)
 
 -- Existing editor commands are callable from Lua; no native keys are required.
-remacs.keymap.set("normal", "space S", function()
+remacs.keymap.set("normal", "<leader> S", function()
   remacs.commands.run("save_all", "")
 end)
 
 
 -- Window management uses the same public API as the bundled defaults.
 -- SPC w v / h / l / c / o remain available; this adds a custom split shortcut.
-remacs.keymap.set("normal", "space V", function()
+remacs.keymap.set("normal", "<leader> V", function()
   remacs.window.split()
 end)
 remacs.hooks.add("window_change", "example.windows", function(event)

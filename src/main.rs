@@ -2406,7 +2406,7 @@ impl Editor {
             return;
         }
         if self.mode == Mode::Normal
-            && (key.modifiers == KeyModifiers::ALT
+            && (key.modifiers.contains(KeyModifiers::ALT)
                 || (key.modifiers == KeyModifiers::CONTROL
                     && matches!(key.code, KeyCode::PageDown | KeyCode::PageUp)))
             && self.dispatch_lua_key(key, page_height)
@@ -3095,7 +3095,11 @@ impl Editor {
             // Keep global buffer counts before long paths so they stay visible
             // even on smaller terminals. The dirty count includes inactive files.
             let dirty = self.dirty_buffers();
-            let save_hint = if dirty > 0 { "  SPC b s" } else { "" };
+            let save_hint = if dirty > 0 && !has_splits {
+                format!("  {} b s", self.lua.leader_label())
+            } else {
+                String::new()
+            };
             let plugin_hint = self.plugin_status_hint();
             let issues = diagnostics::summary(self.lsp.diagnostics(&self.doc));
             let status = format!(
@@ -3178,7 +3182,7 @@ impl Editor {
                     Sequence::MarkLine => "' → mark (first nonblank on line)".into(),
                     Sequence::MarkExact => "` → mark (exact position)".into(),
                     Sequence::None => if self.lua.key_pending() {
-                        format!("{} →", self.lua.pending_keys())
+                        format!("{} → {}", self.lua.pending_keys(), self.lua.key_hint())
                     } else { self.count.map_or_else(|| self.message.clone(), |n| n.to_string()) },
                 },
             };
@@ -3601,7 +3605,7 @@ fn main() -> io::Result<()> {
     let mut args = env::args().skip(1);
     let path = args.next();
     if matches!(path.as_deref(), Some("--help") | Some("-h")) {
-        println!("Remacs — minimal modal terminal editor\nUsage: remacs [file]\nOpen: SPC f f | Save: SPC f s | Quit: SPC q q\nInsert: i | Normal: Esc | Commands: :w :q :q!");
+        println!("Remacs — minimal modal terminal editor\nUsage: remacs [file]\nDefaults: SPC f f Open | SPC f s Save | SPC q q Quit | :leader / :winmod Key settings\nInsert: i | Normal: Esc | Commands: :w :q :q!");
         return Ok(());
     }
     if matches!(path.as_deref(), Some("--version") | Some("-V")) {
@@ -5193,6 +5197,27 @@ mod tests {
         assert_eq!(editor.doc.line().iter().collect::<String>(), "abc");
         editor.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL), 10);
         assert_eq!(editor.doc.line().iter().collect::<String>(), "xabc");
+    }
+
+    #[test]
+    fn leader_command_updates_status_and_available_keys_during_typing() {
+        let mut editor = Editor::new(Document::from_text(""));
+        editor.doc.insert('x');
+        for c in ":leader ,".chars() {
+            press(&mut editor, KeyCode::Char(c));
+        }
+        press(&mut editor, KeyCode::Enter);
+        assert!(paint(&mut editor).contains(", b s"));
+        press(&mut editor, KeyCode::Char(' '));
+        assert!(!editor.lua.key_pending());
+        press(&mut editor, KeyCode::Char(','));
+        press(&mut editor, KeyCode::Char('f'));
+        assert!(paint(&mut editor).contains(", f → f  s  t"));
+        press(&mut editor, KeyCode::Char('f'));
+        assert!(matches!(editor.prompt, Some(Prompt::Open(_))));
+        press(&mut editor, KeyCode::Esc);
+        editor.command("leader SPC");
+        assert!(paint(&mut editor).contains("SPC b s"));
     }
 
     #[test]

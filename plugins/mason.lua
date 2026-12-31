@@ -134,6 +134,6 @@ end
 remacs.commands.add("mason", function(args)
   remacs.core("mason", { args = args })
 end)
-remacs.keymap.set("normal", "space l m", "mason")
+remacs.keymap.set("normal", "<leader> l m", "mason")
 
 return M

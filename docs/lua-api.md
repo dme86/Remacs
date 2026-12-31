@@ -168,12 +168,12 @@ remacs.commands.add("greet", function(args, context)
   remacs.message("Hello " .. (args ~= "" and args or "editor"))
 end)
 
-remacs.keymap.set("normal", "space h", "greet")
-remacs.keymap.set("normal", "space H", function(context)
+remacs.keymap.set("normal", "<leader> h", "greet")
+remacs.keymap.set("normal", "<leader> H", function(context)
   remacs.commands.run("greet", "from a keybinding")
 end)
 
-remacs.keymap.del("normal", "space h")
+remacs.keymap.del("normal", "<leader> h")
 remacs.commands.remove("greet")
 ```
 
@@ -194,6 +194,44 @@ order when combined (for example `ctrl-alt-x`). Shifted letters use their
 actual character, such as `A`; shifted special keys use names like
 `shift-left`, while Shift+Tab is `backtab`. Availability depends on the
 terminal's keyboard protocol.
+
+#### Configurable prefixes
+
+```lua
+remacs.keymap.set_leader(";")
+remacs.keymap.set_winmod("alt")
+remacs.keymap.set("normal", "<leader> r", "redo")
+remacs.keymap.set("normal", "<winmod>-x", "window_next")
+```
+
+`remacs.keymap.leader()` returns the current token (default `space`).
+`set_leader` accepts a single available key such as `,`, `;`, `f6` or `ctrl-z`.
+Use `space`, `SPC` or a literal space for the space bar. Normal-mode counts,
+marks, cancellation, Tab and existing single-key actions are reserved.
+`remacs.keymap.winmod()` returns `alt` by default. `set_winmod` accepts `alt`
+(alias `option`), `ctrl-alt` or `off`. These settings participate in config
+reload and rollback. `:leader` and `:winmod` show or change the values in the
+current session.
+
+Use `<leader>` as the first token of a sequence or `<winmod>-` at the start of
+a modified shortcut. The templates follow configuration changes even when
+registered before `init.lua`. Literal bindings such as `space r` always use
+the specified physical key. When bindings resolve to the same sequence in a
+mode, the higher-priority registration wins, including deletions.
+`remacs.keymap.list()` shows the resolved sequences. Use the template with
+`remacs.keymap.del` to remove a shortcut across changes of leader or modifier.
+
+For example, to use Alt+arrows for splits in Normal mode as well, add the
+following. This replaces the horizontal jump shortcuts. Alt+Up/Down still
+scroll visible documentation first.
+
+```lua
+for _, direction in ipairs({ "left", "down", "up", "right" }) do
+  remacs.keymap.set("normal", "<winmod>-" .. direction, "window_" .. direction)
+end
+```
+
+#### Key context
 
 The context contains `mode`, `current` (the active buffer ID), `buffers`,
 `window` (the focused window ID), `windows`,
@@ -302,7 +340,7 @@ preserves views and shows the focused window when space is limited.
 The default commands are `window_split`, `window_hsplit`, `window_up`,
 `window_down`, `window_taller`, `window_shorter`, `window_next`, `window_previous`,
 `window_left`, `window_right`, `window_close`, `window_only`, `window_grow`,
-`window_shrink` and `window_equalize`. They are bound under `space w` and
+`window_shrink` and `window_equalize`. They are bound under `<leader> w` and
 `ctrl-w` in Normal mode. Global Emacs-style aliases are `ctrl-x 2`, `ctrl-x 3`, `ctrl-x o`,
 `ctrl-x 0` and `ctrl-x 1`. The command aliases `split` / `sp` and `vsplit` / `vs` accept an optional
 file; `close`, `only` and `wincmd` expose the same operations. Existing `q`,

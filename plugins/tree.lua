@@ -372,7 +372,7 @@ end
 
 remacs.commands.add("tree", function() remacs.core("tree_toggle") end)
 remacs.keymap.set("global", "ctrl-n", "tree")
-remacs.keymap.set("normal", "space o p", "tree")
-remacs.keymap.set("normal", "space f t", "tree")
+remacs.keymap.set("normal", "<leader> o p", "tree")
+remacs.keymap.set("normal", "<leader> f t", "tree")
 
 return tree

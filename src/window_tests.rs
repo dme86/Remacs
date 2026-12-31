@@ -740,3 +740,80 @@ fn nested_splits_render_both_status_lines_and_restore_overlays() {
         .take(24)
         .eq(contents.lines().take(24)));
 }
+
+fn modified(editor: &mut Editor, key: char, modifiers: KeyModifiers) {
+    editor.key(KeyEvent::new(KeyCode::Char(key), modifiers), 10);
+}
+
+#[test]
+fn held_alt_can_build_navigate_and_balance_nested_splits() {
+    let mut e = editor("shared");
+    let alt = KeyModifiers::ALT;
+    modified(&mut e, 'd', alt);
+    modified(&mut e, 's', alt);
+    assert_eq!(e.windows.len(), 3);
+    assert_eq!(e.active_window_id(), 3);
+    let initial = e.current_layout();
+    modified(&mut e, 'k', alt);
+    assert_eq!(e.active_window_id(), 2);
+    modified(&mut e, 'j', alt);
+    assert_eq!(e.active_window_id(), 3);
+    modified(&mut e, 'h', alt);
+    assert_eq!(e.active_window_id(), 1);
+    modified(&mut e, 'l', alt);
+    assert_ne!(e.active_window_id(), 1);
+    modified(&mut e, '2', alt);
+    assert_eq!(e.active_window_id(), 2);
+    modified(&mut e, 'w', alt);
+    assert_eq!(e.active_window_id(), 3);
+    modified(&mut e, 'W', alt | KeyModifiers::SHIFT);
+    assert_eq!(e.active_window_id(), 2);
+
+    let mut grow = KeyEvent::new(KeyCode::Right, alt | KeyModifiers::SHIFT);
+    grow.kind = KeyEventKind::Repeat;
+    e.key(grow, 10);
+    e.key(grow, 10);
+    assert_eq!(e.current_layout()[1].width, initial[1].width + 10);
+    modified(&mut e, 'J', alt | KeyModifiers::SHIFT);
+    assert_eq!(e.current_layout()[1].height, initial[1].height + 2);
+    modified(&mut e, 'e', alt);
+    assert_eq!(e.current_layout(), initial);
+    assert_eq!(e.doc.lsp_text(), "shared");
+    assert!(!e.doc.dirty);
+}
+
+#[test]
+fn window_modifier_can_be_moved_or_disabled_without_disturbing_input() {
+    let mut e = editor("");
+    let alt = KeyModifiers::ALT;
+    let both = alt | KeyModifiers::CONTROL;
+    e.command("winmod ctrl-alt");
+    modified(&mut e, 'd', alt);
+    assert_eq!(e.windows.len(), 1);
+    modified(&mut e, 'd', both);
+    assert_eq!(e.windows.len(), 2);
+    modified(&mut e, ' ', KeyModifiers::NONE);
+    assert!(e.lua.key_pending());
+    modified(&mut e, 'h', both);
+    assert!(!e.lua.key_pending());
+    assert_eq!(e.active_window_id(), 1);
+    e.command("winmod off");
+    modified(&mut e, 'l', both);
+    modified(&mut e, 'l', alt);
+    assert_eq!(e.active_window_id(), 1);
+    e.command("winmod option");
+    modified(&mut e, 'l', alt);
+    assert_eq!(e.active_window_id(), 2);
+
+    modified(&mut e, 'i', KeyModifiers::NONE);
+    modified(&mut e, 'h', alt);
+    modified(&mut e, 's', alt);
+    modified(&mut e, '@', KeyModifiers::NONE);
+    assert_eq!(e.doc.lsp_text(), "@");
+    e.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), 10);
+    modified(&mut e, ':', KeyModifiers::NONE);
+    modified(&mut e, 'd', alt);
+    assert!(matches!(e.prompt, Some(Prompt::Command(ref command)) if command.is_empty()));
+    assert_eq!(e.active_window_id(), 2);
+    assert_eq!(e.windows.len(), 2);
+}

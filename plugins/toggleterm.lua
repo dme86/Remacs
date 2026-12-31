@@ -12,8 +12,8 @@ M.dismiss_key = "ctrl-t"
 
 M.keys = {
   ["ctrl-t"] = "shell",
-  ["space t"] = "shell",
-  ["space g"] = "lazygit",
+  ["<leader> t"] = "shell",
+  ["<leader> g"] = "lazygit",
 }
 
 M.programs = {
@@ -22,6 +22,8 @@ M.programs = {
 }
 
 function M.binding(key)
+  local first, rest = key:match("^(%S+)( .+)$")
+  if first == remacs.keymap.leader() then key = "<leader>" .. rest end
   return M.keys[key]
 end
 

@@ -36,7 +36,8 @@ Start with `remacs` to open an empty unnamed buffer.
 Remacs starts in **NORMAL** mode. Press **`i`** to enter **INSERT** mode and
 **`Esc`** to go back. Commands below use sequential keys: `SPC f f` means
 press Space, then `f`, then `f` — not all three together. The minibuffer
-shows incomplete sequences.
+shows the sequence so far and the available next keys. Throughout this guide,
+`SPC` stands for the [configurable leader](#leader-and-window-shortcuts).
 
 | Action | Shortcut |
 | --- | --- |
@@ -71,7 +72,9 @@ shows incomplete sequences.
 | Undo / redo | **`u` / `Ctrl+R`** |
 | Open file in a buffer | **`SPC f f`** (or select in tree) |
 | Switch buffers (searchable picker) | **`Ctrl+P`** or **`SPC b b`** |
-| Next / previous buffer | **`Alt+j`** / **`Alt+k`**, or **`Ctrl+PageDown`** / **`Ctrl+PageUp`**; `SPC b n/p` still work |
+| Next / previous buffer | **`Alt+n`** / **`Alt+p`**, **`Ctrl+PageDown`** / **`Ctrl+PageUp`** or `SPC b n/p` |
+| Focus split left / down / up / right | Hold **Alt** and press **h / j / k / l** |
+| Split below / to the right | **Alt+s** / **Alt+d** |
 | Toggle last buffer | **`SPC b l`** |
 | Close current buffer (only if saved) | **`SPC b d`** |
 | Split vertically (side by side) | **`SPC w v`**, **`Ctrl+W v`** or **`Ctrl+X 3`** |
@@ -90,6 +93,47 @@ shows incomplete sequences.
 | Quit (prompts if modified) | **`SPC q q`** |
 | Command minibuffer | **`:`** then a line number, `w`, `q`, `q!`, `wq`, `e FILE`, `w FILE`, `buffers`, `bn`, `bp`, `b#`, `bd`, `bd!`, `wa` or `wall` |
 | Legacy Emacs-style file shortcuts | **`Ctrl+X Ctrl+F`**, **`Ctrl+X Ctrl+S`**, **`Ctrl+X Ctrl+C`** |
+
+### Leader and window shortcuts
+
+Type `:leader ,` and press Enter to use comma. Now `, f s` saves and `, w v`
+splits to the right. Try `:leader f6` for a function key or `:leader space` to
+restore Space. Run `:leader` to check the current prefix. Remacs rejects
+reserved keys and conflicting single-key actions, keeping the previous leader.
+
+In Normal mode, **hold Alt** (Option on macOS) and press a key below. Keep
+holding Alt to repeat actions or move across several windows. The terminal
+sends each combination as a unit. Pressing Alt alone does nothing.
+
+| While holding Alt | Action |
+| --- | --- |
+| `h j k l` | Focus left, down, up or right. With one window, `j/k` still cycle buffers. |
+| `s` / `d` | Open another view below / to the right |
+| `w` / `Shift+w` | Next / previous window in layout order |
+| `1` through `9` | Focus the matching window label, e.g. `2` for W2 |
+| `Shift+h/l` or `Shift+←/→` | Shrink / grow width |
+| `Shift+k/j` or `Shift+↑/↓` | Shrink / grow height |
+| `e` | Equalize split sizes |
+| `n` / `p` | Next / previous buffer, even with multiple splits |
+
+Use `:winmod` for a reminder, `:winmod ctrl-alt` to move these actions,
+`:winmod off` to disable them or `:winmod alt` to restore them. The original
+Alt+j/k buffer bindings return when you move or disable the shortcuts.
+Alt+Left/Right keep navigating jump history and Alt+Up/Down scroll LSP help.
+
+The commands apply to this session. To keep your choice, put these lines in
+[`~/.config/remacs/init.lua`](docs/lua-api.md#configuration-and-interactive-development)
+and run `:reload`. See [examples/init.lua](examples/init.lua) for custom bindings.
+
+```lua
+remacs.keymap.set_leader(",")
+remacs.keymap.set_winmod("alt")
+```
+
+On macOS, if Option produces special characters, configure the terminal to
+send **Option as Meta** (Esc prefix). Where supported, use left Option for
+Meta and keep right Option for typing symbols. Some terminals intercept
+number keys or modified arrows. The leader and Ctrl+W bindings remain available.
 
 The editor supports multiple independent file buffers, a status line, a minibuffer,
 UTF-8 text editing, basic horizontal/vertical scrolling, and CRLF/LF preservation.
@@ -513,12 +557,12 @@ switches back without typing. Press `Ctrl+P` again or `Esc` to dismiss it.
 Start typing
 to filter by name/path, use Up/Down (or Tab/Shift+Tab), and Enter to switch.
 A `●` denotes unsaved edits and `▶` marks the active buffer.
-**`Alt+j`** and **`Alt+k`** cycle through buffers directly in Normal mode;
+**`Alt+n`** and **`Alt+p`** cycle through buffers directly in Normal mode.
+With just one window, **`Alt+j`** and **`Alt+k`** also cycle through buffers.
 **`Ctrl+PageDown`** and **`Ctrl+PageUp`** provide an alternative if your
 terminal does not transmit Alt/Meta combinations. The original
 **`SPC b n`** and **`SPC b p`** also work. These direct shortcuts work even
 with the tree focused, returning focus to the editor after switching.
-On macOS, your terminal may need **Option as Meta** enabled for `Alt+j/k`.
 **`SPC b l`** toggles between the two most recently active buffers.
 The footer shows a compact **`B 2/4  ●2  SPC b s`** when you're in
 buffer 2 of 4 and two buffers have unsaved edits. The `●` count includes

@@ -111,11 +111,11 @@ for keys, name in pairs({
 }) do bind("global", keys, name) end
 
 for keys, name in pairs({
-  ["space f f"] = "open_prompt", ["space f s"] = "save",
-  ["space b b"] = "buffer_picker", ["space b n"] = "buffer_next",
-  ["space b p"] = "buffer_previous", ["space b l"] = "buffer_last",
-  ["space b d"] = "buffer_close", ["space b s"] = "save_all",
-  ["space q q"] = "quit", ["space v f"] = "select_function",
+  ["<leader> f f"] = "open_prompt", ["<leader> f s"] = "save",
+  ["<leader> b b"] = "buffer_picker", ["<leader> b n"] = "buffer_next",
+  ["<leader> b p"] = "buffer_previous", ["<leader> b l"] = "buffer_last",
+  ["<leader> b d"] = "buffer_close", ["<leader> b s"] = "save_all",
+  ["<leader> q q"] = "quit", ["<leader> v f"] = "select_function",
   ["alt-j"] = "buffer_next", ["alt-k"] = "buffer_previous",
   ["ctrl-pagedown"] = "buffer_next", ["ctrl-pageup"] = "buffer_previous",
   ["alt-left"] = "jump_back", ["alt-right"] = "jump_forward",
@@ -127,11 +127,44 @@ for keys, name in pairs({
   ["g ;"] = "change_back", ["g ,"] = "change_forward",
   ["d d"] = "delete_line", ["y y"] = "yank_line",
   ["] d"] = "diagnostic_next", ["[ d"] = "diagnostic_previous",
-  ["g l"] = "diagnostic_line", ["space l d"] = "diagnostics",
+  ["g l"] = "diagnostic_line", ["<leader> l d"] = "diagnostics",
   ["/"] = "search_forward", ["?"] = "search_backward",
   ["n"] = "search_next", ["N"] = "search_previous",
   ["x"] = "delete_char", ["p"] = "paste", [":"] = "command_prompt",
 }) do bind("normal", keys, name) end
+
+remacs.commands.add("leader", function(args)
+  if args ~= "" then remacs.keymap.set_leader(args) end
+  remacs.message("Leader = " .. remacs.keymap.leader() .. "  ·  :leader space / :leader , / :leader f6")
+end)
+remacs.commands.add("winmod", function(args)
+  if args ~= "" then remacs.keymap.set_winmod(args) end
+  remacs.message("Window modifier = " .. remacs.keymap.winmod() ..
+    "  ·  hjkl Focus  HJKL Resize  s/d Split  w Cycle  e Equalize  1-9 Window  n/p Buffer")
+end)
+
+-- Hold the modifier across repeated strokes. No key-up events are required.
+-- Alt+Left/Right keep their jump bindings, Alt+Up/Down scroll LSP help.
+for key, action in pairs({
+  h = "window_left", l = "window_right", w = "window_next", W = "window_previous",
+  H = "window_shrink", L = "window_grow", J = "window_taller", K = "window_shorter",
+  ["shift-left"] = "window_shrink", ["shift-right"] = "window_grow",
+  ["shift-down"] = "window_taller", ["shift-up"] = "window_shorter",
+  s = "window_hsplit", d = "window_split", e = "window_equalize",
+  n = "buffer_next", p = "buffer_previous",
+}) do bind("normal", "<winmod>-" .. key, action) end
+for key, action in pairs({ j = "window_down", k = "window_up" }) do
+  bind("normal", "<winmod>-" .. key, function(context)
+    if #(context.windows or {}) > 1 then
+      remacs.commands.run(action)
+    else
+      remacs.commands.run(key == "j" and "buffer_next" or "buffer_previous")
+    end
+  end)
+end
+for id = 1, 9 do
+  bind("normal", "<winmod>-" .. id, function() remacs.window.focus(id) end)
+end
 
 -- Doom-style window leader and Vim's Ctrl+W use the same Lua commands.
 for keys, name in pairs({
@@ -140,7 +173,7 @@ for keys, name in pairs({
   h = "window_left", l = "window_right", c = "window_close", o = "window_only",
   [">"] = "window_grow", ["<"] = "window_shrink", ["="] = "window_equalize",
 }) do
-  bind("normal", "space w " .. keys, name)
+  bind("normal", "<leader> w " .. keys, name)
   bind("normal", "ctrl-w " .. keys, name)
 end
 bind("normal", "ctrl-w ctrl-w", "window_next")

@@ -4,10 +4,10 @@ local r = remacs
 r.api_version = 1
 r.state = {}
 r._context = { buffers = {}, mode = "normal" }
-local commands, mappings, hooks = {}, {}, {}
+local commands, mappings, hooks, options = {}, {}, {}, {}
 local preserved_priorities, next_priority = {}, 0
 local actions, owner, prefix, prefix_mode = {}, "interactive", "", nil
-local prefix_index, prefix_dirty = {}, true
+local bindings, prefix_index, prefix_dirty = {}, {}, true
 
 local function copy(t)
   local out = {}
@@ -32,7 +32,8 @@ local function invoke(callback, ...)
 end
 
 local function register(registry, key, entry)
-  local kind = registry == commands and "commands" or registry == mappings and "mappings" or "hooks"
+  local kind = registry == commands and "commands" or registry == mappings and "mappings"
+    or registry == options and "options" or "hooks"
   local preserved = preserved_priorities[owner]
   local priorities = preserved and preserved[kind]
   next_priority = next_priority + 1
@@ -102,36 +103,120 @@ function r.keymap.del(mode, keys)
   register(mappings, mode .. ":" .. normalize(keys), { deleted = true })
   prefix_dirty = true
 end
-function r.keymap.list()
-  local result = {}
-  for key in pairs(mappings) do
-    local mapping = current(mappings, key)
-    if mapping then result[key] = mapping.owner end
-  end
-  return result
-end
 function r._cancel_keys()
-  prefix, prefix_mode, r._key_pending, r._key_sequence = "", nil, false, ""
+  prefix, prefix_mode, r._key_pending, r._key_sequence, r._key_hint = "", nil, false, "", ""
+end
+
+-- Keep templates in their original owner layers. Resolve them only when the
+-- keymap changes, so late configuration and module reloads need no rebinding.
+function r.keymap.leader()
+  local option = current(options, "leader")
+  return option and option.value or "space"
+end
+function r.keymap.winmod()
+  local option = current(options, "winmod")
+  return option and option.value or "alt"
+end
+
+local function rebuild()
+  local leader, mod = r.keymap.leader(), r.keymap.winmod()
+  bindings, prefix_index = {}, {}
+  for key, layers in pairs(mappings) do
+    local entry = layers[#layers]
+    local scope, sequence = key:match("^([^:]+:)(.*)$")
+    local suffix = sequence:match("^<winmod>%-(.+)$")
+    if suffix then
+      sequence = mod ~= "off" and mod .. "-" .. suffix or nil
+    else
+      local rest = sequence:match("^<leader>( .+)$")
+      if rest then sequence = leader .. rest end
+    end
+    if sequence then
+      local resolved = scope .. sequence
+      if not bindings[resolved] or bindings[resolved].priority < entry.priority then
+        bindings[resolved] = entry
+      end
+    end
+  end
+  for key, entry in pairs(bindings) do
+    if entry.deleted then
+      bindings[key] = nil
+    else
+      local scope, sequence = key:match("^([^:]+:)(.*)$")
+      local partial = ""
+      for token in sequence:gmatch("%S+") do
+        if partial ~= "" then
+          local id = scope .. partial
+          prefix_index[id] = prefix_index[id] or {}
+          prefix_index[id][token] = true
+        end
+        partial = partial == "" and token or partial .. " " .. token
+      end
+    end
+  end
+  prefix_dirty = false
+end
+
+function r.keymap.list()
+  if prefix_dirty then rebuild() end
+  local result = {}
+  for key, entry in pairs(bindings) do result[key] = entry.owner end
+  return result
 end
 
 local function lookup(mode, keys)
-  local exact = current(mappings, mode .. ":" .. keys) or current(mappings, "global:" .. keys)
+  if prefix_dirty then rebuild() end
+  local exact = bindings[mode .. ":" .. keys] or bindings["global:" .. keys]
   if exact then return exact, false end
-  if prefix_dirty then
-    prefix_index = {}
-    for mapping in pairs(mappings) do
-      if current(mappings, mapping) then
-        local scope, sequence = mapping:match("^([^:]+):(.*)$")
-        local partial = ""
-        for key in sequence:gmatch("%S+") do
-          if partial ~= "" then prefix_index[scope .. ":" .. partial] = true end
-          partial = partial == "" and key or partial .. " " .. key
-        end
-      end
-    end
-    prefix_dirty = false
-  end
   return nil, prefix_index[mode .. ":" .. keys] or prefix_index["global:" .. keys] or false
+end
+
+local function set_option(name, value)
+  register(options, name, { value = value })
+  prefix_dirty = true
+  r._cancel_keys()
+end
+
+local reserved = { tab = true, esc = true, ["ctrl-g"] = true, m = true, ["'"] = true, ["`"] = true }
+local named = { space = true, enter = true, backspace = true, delete = true,
+  left = true, right = true, up = true, down = true, home = true, ["end"] = true,
+  pageup = true, pagedown = true, backtab = true }
+function r.keymap.set_leader(key)
+  assert(type(key) == "string", "Leader must be a key")
+  if key == " " or key:lower() == "spc" then key = "space" end
+  if utf8.len(key) ~= 1 then key = key:lower() end
+  local base = key:gsub("^ctrl%-", ""):gsub("^alt%-", "")
+  local fn = tonumber(base:match("^f([1-9]%d?)$") or "")
+  assert(not key:find("[%s%c]") and (utf8.len(base) == 1 or named[base] or (fn and fn <= 24)),
+    "Choose one leader key, e.g. space, comma (,), f6 or ctrl-z")
+  assert(not reserved[key] and not key:match("^%d$") and not lookup("normal", key),
+    "Leader conflicts with an existing shortcut or reserved key: " .. key)
+  set_option("leader", key)
+end
+
+function r.keymap.set_winmod(mod)
+  mod = mod:lower()
+  if mod == "option" then mod = "alt" end
+  assert(mod == "alt" or mod == "ctrl-alt" or mod == "off", "Use alt, ctrl-alt or off")
+  if mod ~= "off" then
+    local leader = r.keymap.leader()
+    for template in pairs(mappings) do
+      local suffix = template:match("^normal:<winmod>(%-%S+)$")
+      assert(not (suffix and mod .. suffix == leader and current(mappings, template)),
+        "Window modifier conflicts with leader: " .. leader)
+    end
+  end
+  set_option("winmod", mod)
+end
+
+-- Show actual continuations, including user and plugin mappings.
+local function next_keys(mode, keys)
+  local choices = copy(prefix_index["global:" .. keys] or {})
+  for key in pairs(prefix_index[mode .. ":" .. keys] or {}) do choices[key] = true end
+  local names = {}
+  for key in pairs(choices) do names[#names + 1] = key end
+  table.sort(names)
+  return table.concat(names, "  ")
 end
 
 function r._has_key(mode, key)
@@ -148,7 +233,7 @@ function r._dispatch_key(mode, key)
   local complete, continuing
   if prefix ~= "" then complete, continuing = lookup(mode, prefix .. " " .. key) end
   if prefix ~= "" and not complete and not continuing and (key:match("^ctrl%-") or key:match("^alt%-"))
-      and (current(mappings, mode .. ":" .. key) or current(mappings, "global:" .. key)) then
+      and lookup(mode, key) then
     r._cancel_keys()
   end
   local had_prefix = prefix ~= ""
@@ -156,6 +241,7 @@ function r._dispatch_key(mode, key)
   local binding, pending = lookup(mode, keys)
   if pending then
     prefix, prefix_mode, r._key_pending, r._key_sequence = keys, mode, true, keys
+    r._key_hint = next_keys(mode, keys)
     return true
   end
   r._cancel_keys()
@@ -322,16 +408,16 @@ for index, searcher in ipairs(package.searchers) do
 end
 
 local function transaction(owners, callback)
-  local old_commands, old_mappings, old_hooks = commands, mappings, hooks
+  local old_commands, old_mappings, old_hooks, old_options = commands, mappings, hooks, options
   local old_preserved = preserved_priorities
   preserved_priorities = copy(preserved_priorities)
   local old_loaded, checkpoint = copy(package.loaded), #actions
-  commands, mappings, hooks = copy(commands), copy(mappings), copy(hooks)
+  commands, mappings, hooks, options = copy(commands), copy(mappings), copy(hooks), copy(options)
   for _, who in ipairs(owners) do
     -- Preserve an existing owner's position below later user overrides while
     -- reloading it. Outside reload, every explicit registration wins normally.
-    local priorities = { commands = {}, mappings = {}, hooks = {} }
-    for kind, registry in pairs({ commands = commands, mappings = mappings, hooks = hooks }) do
+    local priorities = { commands = {}, mappings = {}, hooks = {}, options = {} }
+    for kind, registry in pairs({ commands = commands, mappings = mappings, hooks = hooks, options = options }) do
       for key, layers in pairs(registry) do
         for _, entry in ipairs(layers) do
           if entry.owner == who then priorities[kind][key] = entry.priority end
@@ -342,12 +428,13 @@ local function transaction(owners, callback)
     owned_remove(commands, who)
     owned_remove(mappings, who)
     owned_remove(hooks, who)
+    owned_remove(options, who)
   end
   prefix_dirty = true
   local result = table.pack(pcall(callback))
   preserved_priorities = old_preserved
   if not result[1] then
-    commands, mappings, hooks = old_commands, old_mappings, old_hooks
+    commands, mappings, hooks, options = old_commands, old_mappings, old_hooks, old_options
     for key in pairs(package.loaded) do package.loaded[key] = nil end
     for key, value in pairs(old_loaded) do package.loaded[key] = value end
     for i = #actions, checkpoint + 1, -1 do actions[i] = nil end
