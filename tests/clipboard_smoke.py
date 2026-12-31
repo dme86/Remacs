@@ -49,7 +49,7 @@ def smoke(binary, root, desktop, keys, expected):
     if pid == 0:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 110, 0, 0))
         os.chdir(root)
-        os.environ.update(HOME=str(root), REMACS_CONFIG_DIR=str(root / "config"),
+        os.environ.update(REMACS_UPDATE_CHECK="0", HOME=str(root), REMACS_CONFIG_DIR=str(root / "config"),
                           REMACS_CLIPBOARD="desktop" if desktop else "osc52",
                           TERM="xterm-256color")
         os.environ.pop("REMACS_RUNTIME_PATH", None)

@@ -3,11 +3,13 @@ PREFIX ?= $(HOME)/.local
 DESTDIR ?=
 export PREFIX DESTDIR
 
-.PHONY: help install uninstall doctor check test
+.PHONY: help install uninstall doctor check test check-update upgrade
 help:
 	@printf '%s\n' \
 	  'make doctor     Check the toolchain and clipboard options' \
 	  'make install    Build and install remacs in PREFIX/bin (default ~/.local/bin)' \
+	  'make check-update  Check the latest stable release on GitHub' \
+	  'make upgrade    Upgrade the installed executable without compiling' \
 	  'make uninstall  Remove only the installed executable' \
 	  'make test       Run unit tests' \
 	  'make check      Run formatting, Clippy and tests' \
@@ -50,3 +52,9 @@ test:
 
 check:
 	./dev
+
+check-update upgrade:
+	@set -eu; \
+	bin="$$DESTDIR$$PREFIX/bin/remacs"; \
+	test -x "$$bin" || { echo "Run make install first." >&2; exit 1; }; \
+	"$$bin" --$@

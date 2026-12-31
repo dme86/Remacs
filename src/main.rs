@@ -27,6 +27,7 @@ mod search;
 mod substitute;
 mod syntax;
 mod toggleterm_plugin;
+mod update;
 mod window_render;
 #[cfg(test)]
 mod window_tests;
@@ -212,7 +213,7 @@ struct ScreenCache {
     terminal: TerminalPopupCache,
     lines: Vec<Option<PaintedLine>>,
     status: Option<String>,
-    message: Option<String>,
+    message: Option<(String, String)>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -303,6 +304,8 @@ fn path_identity(path: &Path) -> PathBuf {
         .unwrap_or(absolute)
 }
 
+const WELCOME: &str = "NORMAL | F1 Context help | i Insert | Ctrl+P Buffers | :q Quit";
+
 struct Editor {
     bufferline: bool,
     doc: Document,
@@ -357,6 +360,7 @@ struct Editor {
     last_search: Option<search::Pattern>,
     search_highlight: bool,
     message: String,
+    available_update: Option<semver::Version>,
     register: Option<Register>,
     clipboard: Clipboard,
     undo: Vec<Snapshot>,
@@ -439,7 +443,8 @@ impl Editor {
             prompt: None,
             last_search: None,
             search_highlight: false,
-            message: "NORMAL | F1 Context help | i Insert | Ctrl+P Buffers | :q Quit".into(),
+            message: WELCOME.into(),
+            available_update: None,
             register: None,
             clipboard: Clipboard::new(),
             undo: Vec::new(),
@@ -3425,10 +3430,48 @@ impl Editor {
                     } else { self.count.map_or_else(|| self.message.clone(), |n| n.to_string()) },
                 },
             };
-            let message = fit_cells(&message, width);
-            if self.screen.message.as_deref() != Some(message.as_str()) {
-                queue!(output, MoveTo(0, rows - 1), ResetColor, Print(&message))?;
-                self.screen.message = Some(message);
+            // Shorten the startup hint before dropping the version. Prompts
+            // and transient messages always take priority over the badge.
+            let current = concat!("v", env!("CARGO_PKG_VERSION"), " ");
+            let mut badge = self
+                .available_update
+                .as_ref()
+                .map_or_else(|| current.to_owned(), |v| format!("{current}↑ v{v} "));
+            let free = width.saturating_sub(UnicodeWidthStr::width(badge.as_str()));
+            let message = if message == WELCOME && free <= WELCOME.len() {
+                let short = "F1 Help | i Insert | :q Quit";
+                if free > short.len() {
+                    short
+                } else {
+                    "F1 Help"
+                }
+            } else {
+                message.as_str()
+            };
+            let room = width.saturating_sub(UnicodeWidthStr::width(message));
+            if self.prompt.is_some() || room <= current.len() {
+                badge.clear();
+            } else if room <= UnicodeWidthStr::width(badge.as_str()) {
+                badge.truncate(current.len());
+            }
+            let message = fit_cells(message, width - UnicodeWidthStr::width(badge.as_str()));
+            let footer = (message, badge);
+            if self.screen.message.as_ref() != Some(&footer) {
+                queue!(output, MoveTo(0, rows - 1), ResetColor, Print(&footer.0))?;
+                if !footer.1.is_empty() {
+                    let color = if footer.1.contains('↑') {
+                        Color::Green
+                    } else {
+                        GUTTER_FG
+                    };
+                    queue!(
+                        output,
+                        SetForegroundColor(color),
+                        Print(&footer.1),
+                        ResetColor
+                    )?;
+                }
+                self.screen.message = Some(footer);
             }
         }
         if let (Some(rect), Some(menu)) = (completion_rect, self.completion_menu.as_ref()) {
@@ -3850,16 +3893,23 @@ fn main() -> io::Result<()> {
     let mut args = env::args().skip(1);
     let path = args.next();
     if matches!(path.as_deref(), Some("--help") | Some("-h")) {
-        println!("Remacs — minimal modal terminal editor\nUsage: remacs [file]\nDefaults: SPC f f Open | SPC f s Save | SPC q q Quit | :leader / :winmod Key settings\nInsert: i | Normal: Esc | F1 Context help | Commands: :w :q :q!");
+        println!("Remacs — minimal modal terminal editor\nUsage: remacs [file] | --version | --check-update | --upgrade\nDefaults: SPC f f Open | SPC f s Save | SPC q q Quit | :leader / :winmod Key settings\nInsert: i | Normal: Esc | F1 Context help | Commands: :w :q :q!");
         return Ok(());
     }
     if matches!(path.as_deref(), Some("--version") | Some("-V")) {
-        println!("remacs {}", env!("CARGO_PKG_VERSION"));
+        println!("{} {}", env!("CARGO_PKG_NAME"), update::VERSION);
         return Ok(());
     }
     if args.next().is_some() {
-        eprintln!("Usage: remacs [file]");
+        eprintln!("Usage: remacs [file] | --version | --check-update | --upgrade");
         std::process::exit(2);
+    }
+    if matches!(path.as_deref(), Some("--check-update" | "--upgrade")) {
+        if let Err(error) = update::run(path.as_deref() == Some("--upgrade")) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return Ok(());
     }
     let doc = match path {
         Some(path) => Document::open(PathBuf::from(path))?,
@@ -3869,7 +3919,18 @@ fn main() -> io::Result<()> {
     let mut stdout = io::stdout();
     let mut editor = Editor::new(doc);
     editor.load_lua_config();
+    let mut check = update::start();
     while editor.running {
+        if let Some(rx) = &check {
+            match rx.try_recv() {
+                Ok(version) => {
+                    editor.available_update = Some(version);
+                    check = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => check = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
         // A PTY can produce output without key presses. Event polling
         // ensures interactive TUI refreshes while keeping idle CPU low.
         editor.poll_terminals();
@@ -4218,6 +4279,30 @@ mod tests {
             .unwrap()
             .starts_with('Y'));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn footer_version_is_right_aligned_and_never_overwrites_a_prompt() {
+        let mut editor = Editor::new(Document::empty());
+        let mut vt = vt100::Parser::new(18.try_into().unwrap(), 80.try_into().unwrap(), 0);
+        vt.process(paint(&mut editor).as_bytes());
+        let version = format!("v{}", update::VERSION);
+        assert!(vt.screen().contents().trim_end().ends_with(&version));
+        editor.available_update = Some(semver::Version::new(999, 0, 0));
+        vt.process(paint(&mut editor).as_bytes());
+        assert!(vt
+            .screen()
+            .contents()
+            .trim_end()
+            .ends_with(&format!("{version} ↑ v999.0.0")));
+        editor.command("version");
+        assert!(editor.message.contains("--upgrade"));
+        editor.prompt = Some(Prompt::Command("a".repeat(79)));
+        vt.process(paint(&mut editor).as_bytes());
+        assert!(vt
+            .screen()
+            .contents()
+            .ends_with(&format!(":{}", "a".repeat(79))));
     }
 
     #[test]
