@@ -2,10 +2,13 @@
 mod clipboard;
 mod completion;
 mod completion_ui;
+mod diagnostics;
 mod document;
 mod editor_lua;
 mod finder_ui;
 mod function_select;
+mod help;
+mod help_ui;
 mod jumps;
 mod lsp;
 mod lsp_plugin;
@@ -18,6 +21,8 @@ mod plugin_tests;
 mod plugin_ui;
 mod plugins;
 mod popup_terminal;
+mod search;
+mod substitute;
 mod syntax;
 mod toggleterm_plugin;
 mod window_render;
@@ -116,6 +121,7 @@ enum Prompt {
     SaveAs(String),
     Open(String),
     Command(String),
+    Search(search::Search),
     Quit,
 }
 
@@ -182,11 +188,12 @@ struct ScreenCache {
     syntax_enabled: Option<bool>,
     sidebar_width: usize,
     sidebar_lines: Vec<Option<SidebarPaint>>,
-    window_layout: Vec<(usize, usize)>,
+    window_layout: Vec<(usize, usize, usize, usize)>,
     window_render: window_render::Cache,
     window_dividers: Vec<bool>,
     finder: FinderCache,
     completion: completion_ui::Cache,
+    help: help_ui::Cache,
     terminal: TerminalPopupCache,
     lines: Vec<Option<PaintedLine>>,
     status: Option<String>,
@@ -220,6 +227,7 @@ struct StoredBuffer {
 
 #[derive(Default)]
 struct BufferPicker {
+    diagnostics: bool,
     query: String,
     selected: usize,
 }
@@ -286,6 +294,7 @@ struct Editor {
     buffer_ids: Vec<u64>,
     next_buffer_id: u64,
     windows: Vec<Window>,
+    layout: windows::Layout,
     active_window: usize,
     next_window_id: u64,
     suppress_window_sync: bool,
@@ -295,6 +304,7 @@ struct Editor {
     mason_picker: Option<BufferPicker>,
     plugin_picker: Option<BufferPicker>,
     hover_popup: Option<String>,
+    help: help::State,
     completion_menu: Option<CompletionMenu>,
     completion_pending: Option<PendingCompletion>,
     completion_due: Option<Instant>,
@@ -327,6 +337,8 @@ struct Editor {
     sequence: Sequence,
     count: Option<usize>,
     prompt: Option<Prompt>,
+    last_search: Option<search::Pattern>,
+    search_highlight: bool,
     message: String,
     register: Option<Register>,
     clipboard: Clipboard,
@@ -354,6 +366,7 @@ impl Editor {
             buffer_ids: vec![1],
             next_buffer_id: 2,
             windows: vec![Window::initial(1)],
+            layout: windows::Layout::default(),
             active_window: 0,
             next_window_id: 2,
             suppress_window_sync: false,
@@ -363,6 +376,7 @@ impl Editor {
             mason_picker: None,
             plugin_picker: None,
             hover_popup: None,
+            help: help::State::default(),
             completion_menu: None,
             completion_pending: None,
             completion_due: None,
@@ -405,6 +419,8 @@ impl Editor {
             sequence: Sequence::None,
             count: None,
             prompt: None,
+            last_search: None,
+            search_highlight: false,
             message: "NORMAL | i Insert | Space f f Open | Space f s Save | Space q q Quit".into(),
             register: None,
             clipboard: Clipboard::new(),
@@ -575,6 +591,7 @@ impl Editor {
     fn dismiss_completion(&mut self) {
         self.completion_menu = None;
         self.completion_pending = None;
+        self.help.resolve_due = None;
         self.completion_due = None;
         self.lsp.cancel_completion();
     }
@@ -700,6 +717,7 @@ impl Editor {
             selected: 0,
             incomplete,
         });
+        self.schedule_resolve();
     }
 
     fn accept_completion(&mut self) {
@@ -707,6 +725,7 @@ impl Editor {
             return;
         };
         self.completion_pending = None;
+        self.help.resolve_due = None;
         self.completion_due = None;
         self.lsp.cancel_completion();
         if !self.completion_context_matches(&menu.context) {
@@ -872,9 +891,27 @@ impl Editor {
                         continue;
                     }
                     if let Some(text) = text {
-                        self.hover_popup = Some(text);
+                        self.show_hover_help(&text);
                     } else {
                         self.message = "No hover information at cursor".into();
+                    }
+                }
+                LspEvent::Signature { context, help } => self.receive_signature(context, help),
+                LspEvent::Resolved {
+                    context,
+                    index,
+                    help,
+                } => {
+                    if self.completion_context_matches(&context) {
+                        if let Some(menu) = self
+                            .completion_menu
+                            .as_mut()
+                            .filter(|m| m.context == context && m.selected == index)
+                        {
+                            if let Some(item) = menu.items.get_mut(index) {
+                                item.help = help;
+                            }
+                        }
                     }
                 }
                 LspEvent::Completion {
@@ -898,6 +935,7 @@ impl Editor {
         }
         self.sync_lsp_documents();
         self.poll_completion();
+        self.poll_help();
     }
 
     fn hover_view(&self) -> Option<FinderView> {
@@ -1268,28 +1306,6 @@ impl Editor {
         })
     }
 
-    fn set_path_and_save(&mut self, path: PathBuf) {
-        if self
-            .named_slot(&path)
-            .is_some_and(|index| index != self.active_slot)
-        {
-            self.message = "That file is already open in another buffer".into();
-            return;
-        }
-        let before = self.doc.path.replace(path);
-        match self.doc.save() {
-            Ok(()) => {
-                self.lua_saved.push(self.buffer_ids[self.active_slot]);
-                self.message = "File saved".into();
-            }
-            Err(error) => {
-                // A failed write must not silently rename an unnamed buffer.
-                self.doc.path = before;
-                self.message = format!("Save error: {error}");
-            }
-        }
-    }
-
     fn take_current(&mut self) -> StoredBuffer {
         self.save_active_window();
         StoredBuffer {
@@ -1303,6 +1319,7 @@ impl Editor {
     }
 
     fn activate(&mut self, next: StoredBuffer, index: usize) {
+        self.dismiss_help();
         self.dismiss_completion();
         self.doc = next.doc;
         self.undo = next.undo;
@@ -1404,6 +1421,7 @@ impl Editor {
             .unwrap_or(self.active_slot)
             .min(self.slots.len().saturating_sub(1));
         self.buffer_picker = Some(BufferPicker {
+            diagnostics: false,
             query: String::new(),
             selected,
         });
@@ -1466,15 +1484,30 @@ impl Editor {
             .collect()
     }
 
+    fn picker_candidates(&self, picker: &BufferPicker) -> Vec<(usize, String)> {
+        if picker.diagnostics {
+            self.lsp
+                .diagnostics(&self.doc)
+                .iter()
+                .enumerate()
+                .map(|(index, d)| (index, d.label()))
+                .filter(|(_, label)| matches_buffer(label, &picker.query))
+                .collect()
+        } else {
+            self.buffer_candidates(&picker.query)
+        }
+    }
+
     fn buffer_picker_view(&self) -> Option<FinderView> {
         let picker = self.buffer_picker.as_ref()?;
-        let entries = self.buffer_candidates(&picker.query);
+        let entries = self.picker_candidates(picker);
+        let total_matches = entries.len();
         let selected = picker.selected.min(entries.len().saturating_sub(1)) + 1;
         Some(FinderView {
             query: picker.query.clone(),
             matches: entries.into_iter().map(|(_, label)| label).collect(),
             selected,
-            total_matches: self.buffer_candidates(&picker.query).len(),
+            total_matches,
             scanned: self.slots.len(),
         })
     }
@@ -1483,16 +1516,23 @@ impl Editor {
         let Some(picker) = self.buffer_picker.as_ref() else {
             return;
         };
-        let count = self.buffer_candidates(&picker.query).len();
+        let entries = self.picker_candidates(picker);
+        let count = entries.len();
         match key.code {
             KeyCode::Esc => {
                 self.buffer_picker = None;
             }
             KeyCode::Enter => {
-                let results = self.buffer_candidates(&picker.query);
-                let index = results.get(picker.selected).map(|(index, _)| *index);
+                let diagnostics = picker.diagnostics;
+                let index = entries
+                    .get(picker.selected.min(count.saturating_sub(1)))
+                    .map(|(index, _)| *index);
                 self.buffer_picker = None;
                 if let Some(index) = index {
+                    if diagnostics {
+                        self.jump_diagnostic(index);
+                        return;
+                    }
                     self.switch_buffer(index);
                     self.return_to_editor_after_switch();
                 }
@@ -1776,6 +1816,7 @@ impl Editor {
     /// In Insert mode this is one undoable edit, even with multiline Unicode.
     fn pasted(&mut self, text: &str) {
         let _ = self.lua.cancel_keys();
+        self.dismiss_help();
         self.pasted_inner(text);
         self.sync_lua_events();
     }
@@ -1795,16 +1836,24 @@ impl Editor {
         }
         // Paste into input fields literally. Newlines never execute commands
         // or confirm a dialog; the user still presses Enter explicitly.
-        if let Some(prompt) = &mut self.prompt {
-            match prompt {
+        if let Some(mut prompt) = self.prompt.take() {
+            let input = text
+                .chars()
+                .take_while(|ch| *ch != '\r' && *ch != '\n')
+                .filter(|ch| !ch.is_control());
+            match &mut prompt {
                 Prompt::Open(value) | Prompt::SaveAs(value) | Prompt::Command(value) => {
-                    value.extend(
-                        text.chars()
-                            .take_while(|ch| *ch != '\r' && *ch != '\n')
-                            .filter(|ch| !ch.is_control()),
-                    );
+                    value.extend(input);
+                }
+                Prompt::Search(search) => {
+                    search.query.extend(input);
                 }
                 Prompt::Quit => {}
+            }
+            if let Prompt::Search(search) = prompt {
+                self.preview_search(search);
+            } else {
+                self.prompt = Some(prompt);
             }
             return;
         }
@@ -1922,17 +1971,32 @@ impl Editor {
         }
     }
 
-    fn save(&mut self) {
-        if self.doc.path.is_none() {
+    fn save(&mut self, target: Option<PathBuf>, force: bool) -> bool {
+        if target.is_none() && self.doc.path.is_none() {
             self.prompt = Some(Prompt::SaveAs(String::new()));
-            return;
+            return false;
         }
-        match self.doc.save() {
+        if target
+            .as_ref()
+            .and_then(|path| self.named_slot(path))
+            .is_some_and(|index| index != self.active_slot)
+        {
+            self.message = "That file is already open in another buffer".into();
+            return false;
+        }
+        match self.doc.save(target, force) {
             Ok(()) => {
+                if let Some(path) = self.doc.path.as_ref() {
+                    self.lsp.saved(path, self.doc.revision);
+                }
                 self.lua_saved.push(self.buffer_ids[self.active_slot]);
                 self.message = "File saved".into();
+                true
             }
-            Err(error) => self.message = format!("Save error: {error}"),
+            Err(error) => {
+                self.message = format!("Save error: {error}");
+                false
+            }
         }
     }
 
@@ -1955,9 +2019,12 @@ impl Editor {
                 return;
             };
             let name = path.display().to_string();
-            match doc.save() {
+            match doc.save(None, false) {
                 Ok(()) => {
                     saved += 1;
+                    if let Some(path) = doc.path.as_ref() {
+                        self.lsp.saved(path, doc.revision);
+                    }
                     saved_ids.push(id);
                 }
                 Err(error) => {
@@ -2048,6 +2115,8 @@ impl Editor {
                     .saturating_add((digit - b'0') as usize)
             });
             self.go_to_line(line);
+        } else if let Some(result) = self.substitute(command) {
+            self.message = result;
         } else if !command.is_empty() {
             self.lua_command(command);
         }
@@ -2090,10 +2159,14 @@ impl Editor {
         if key.code == KeyCode::Esc
             || (key.code == KeyCode::Char('g') && key.modifiers.contains(KeyModifiers::CONTROL))
         {
+            if let Prompt::Search(search) = prompt {
+                self.restore_search_origin(&search);
+            }
             self.message = "Cancelled".into();
             return;
         }
         match prompt {
+            Prompt::Search(search) => self.search_key(search, key),
             Prompt::Quit => match key.code {
                 KeyCode::Char('y' | 'Y') => self.running = false,
                 KeyCode::Char('n' | 'N') => self.message = "Quit cancelled".into(),
@@ -2101,7 +2174,7 @@ impl Editor {
             },
             Prompt::SaveAs(mut name) => match key.code {
                 KeyCode::Enter if !name.is_empty() => {
-                    self.set_path_and_save(PathBuf::from(name));
+                    self.save(Some(PathBuf::from(name)), false);
                 }
                 KeyCode::Backspace => {
                     name.pop();
@@ -2153,6 +2226,32 @@ impl Editor {
     }
 
     fn key(&mut self, key: KeyEvent, page_height: usize) {
+        if key.modifiers == KeyModifiers::ALT
+            && self.visible_help().is_some()
+            && self.prompt.is_none()
+            && self.buffer_picker.is_none()
+            && self.mason_picker.is_none()
+            && self.plugin_picker.is_none()
+            && !self.tree.as_ref().is_some_and(|t| t.focused)
+            && self
+                .with_lua(10, |_| self.toggleterm.active())
+                .ok()
+                .flatten()
+                .is_none()
+            && self.help_key(key)
+        {
+            return;
+        }
+        let cancel = key.code == KeyCode::Esc
+            || (key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('g'));
+        let hovering = self.help.hover.take().is_some();
+        if cancel {
+            self.dismiss_help();
+            self.lsp.cancel_navigation();
+            if hovering {
+                return;
+            }
+        }
         if self
             .completion_menu
             .as_ref()
@@ -2178,16 +2277,21 @@ impl Editor {
                     match key.code {
                         KeyCode::Tab => {
                             self.accept_completion();
+                            self.schedule_signature(
+                                self.doc.line()[..self.doc.col].last() == Some(&'('),
+                            );
                             self.sync_lua_events();
                             return;
                         }
                         KeyCode::Down => {
                             menu.selected = (menu.selected + 1) % menu.items.len();
+                            self.schedule_resolve();
                             return;
                         }
                         KeyCode::Up | KeyCode::BackTab => {
                             menu.selected =
                                 (menu.selected + menu.items.len() - 1) % menu.items.len();
+                            self.schedule_resolve();
                             return;
                         }
                         _ => {}
@@ -2203,6 +2307,14 @@ impl Editor {
             self.doc.col,
             self.mode,
         );
+        let page_height = if self.windows.len() > 1 {
+            self.current_layout()
+                .iter()
+                .find(|r| r.window == self.active_window)
+                .map_or(page_height, |r| r.height.saturating_sub(1).max(1))
+        } else {
+            page_height
+        };
         self.key_inner(key, page_height);
         let after = (
             self.active_slot,
@@ -2212,8 +2324,23 @@ impl Editor {
             self.doc.col,
             self.mode,
         );
-        let cancel = key.code == KeyCode::Esc
-            || (key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('g'));
+        if before != after {
+            if before.0 == after.0 && before.5 == Mode::Insert && after.5 == Mode::Insert && !cancel
+            {
+                let trigger =
+                    before.2 != after.2 && matches!(key.code, KeyCode::Char('(' | ',' | ')'));
+                self.schedule_signature(trigger);
+            } else {
+                self.dismiss_help();
+            }
+        } else if self.prompt.is_some()
+            || self.buffer_picker.is_some()
+            || self.plugin_picker.is_some()
+            || self.mason_picker.is_some()
+            || self.tree.as_ref().is_some_and(|t| t.focused)
+        {
+            self.dismiss_help();
+        }
         if before != after || !self.completion_eligible() || cancel {
             self.dismiss_completion();
             let typing = matches!(
@@ -2481,23 +2608,26 @@ impl Editor {
         let height = rows.saturating_sub(2) as usize;
         let sidebar_width =
             tree_sidebar_width(width, self.tree.as_ref().is_some_and(|tree| tree.visible));
-        let layout = self.window_layout(width, sidebar_width);
+        let layout = self.layout_at(width, sidebar_width, rows);
         let active_rect = layout
             .iter()
             .find(|rect| rect.window == self.active_window)
             .expect("focused window is always visible");
         let pane_x = active_rect.x;
+        let pane_y = active_rect.y;
+        let pane_height = active_rect.height.saturating_sub(1);
+        let status_y = pane_y + pane_height;
         let pane_width = active_rect.width;
         let gutter_width = gutter_width(pane_width, self.doc.lines.len());
         let text_width = pane_width.saturating_sub(gutter_width);
         let window_layout: Vec<_> = layout
             .iter()
             // Focus and pane identity do not change the screen geometry.
-            .map(|rect| (rect.x, rect.width))
+            .map(|rect| (rect.x, rect.width, rect.y, rect.height))
             .collect();
         let layout_changed = self.screen.window_layout != window_layout;
         let has_splits = self.windows.len() > 1;
-        self.ensure_visible(text_width, height);
+        self.ensure_visible(text_width, pane_height);
         self.save_active_window();
 
         let size_changed = self.screen.size != Some((cols, rows));
@@ -2531,6 +2661,7 @@ impl Editor {
             None => None,
         };
         let buffer_view = self.buffer_picker_view();
+        let picking_diagnostics = self.buffer_picker.as_ref().is_some_and(|p| p.diagnostics);
         let mason_view = self.mason_view();
         let plugin_view = self.plugin_view();
         let hover_view = self.hover_view();
@@ -2559,6 +2690,9 @@ impl Editor {
                 if let Some(line) = self.screen.sidebar_lines.get_mut(y) {
                     *line = None;
                 }
+                if y == status_y {
+                    self.screen.status = None;
+                }
                 self.screen.window_render.invalidate_rows(y, 1);
                 if let Some(painted) = self.screen.window_dividers.get_mut(y) {
                     *painted = false;
@@ -2583,6 +2717,9 @@ impl Editor {
                 if let Some(line) = self.screen.sidebar_lines.get_mut(y) {
                     *line = None;
                 }
+                if y == status_y {
+                    self.screen.status = None;
+                }
                 self.screen.window_render.invalidate_rows(y, 1);
                 if let Some(painted) = self.screen.window_dividers.get_mut(y) {
                     *painted = false;
@@ -2593,28 +2730,27 @@ impl Editor {
             }
         }
 
-        let completion_rect =
-            if finder_rect.is_none() && popup_rect.is_none() && self.completion_eligible() {
-                self.completion_menu.as_ref().and_then(|menu| {
-                    completion_ui::rect_for(
-                        pane_width as u16,
-                        height,
-                        (
-                            gutter_width
-                                + visual_column(&self.doc.line()[..self.doc.col])
-                                    .saturating_sub(self.scroll_col),
-                            self.doc.row.saturating_sub(self.scroll_row),
-                        ),
-                        &menu.labels,
-                    )
+        let local_cursor = (
+            gutter_width
+                + visual_column(&self.doc.line()[..self.doc.col]).saturating_sub(self.scroll_col),
+            self.doc.row.saturating_sub(self.scroll_row),
+        );
+        let screen_cursor = (pane_x + local_cursor.0, pane_y + local_cursor.1);
+        let completion_rect = if finder_rect.is_none()
+            && popup_rect.is_none()
+            && self.completion_eligible()
+        {
+            self.completion_menu.as_ref().and_then(|menu| {
+                completion_ui::rect_for(pane_width as u16, pane_height, local_cursor, &menu.labels)
                     .map(|mut rect| {
                         rect.x += pane_x as u16;
+                        rect.y += pane_y as u16;
                         rect
                     })
-                })
-            } else {
-                None
-            };
+            })
+        } else {
+            None
+        };
         // Never let Tab accept a suggestion that the terminal cannot show.
         if completion_rect.is_none() && self.completion_menu.is_some() {
             self.dismiss_completion();
@@ -2627,12 +2763,34 @@ impl Editor {
                 if let Some(line) = self.screen.sidebar_lines.get_mut(y) {
                     *line = None;
                 }
+                if y == status_y {
+                    self.screen.status = None;
+                }
                 self.screen.window_render.invalidate_rows(y, 1);
                 if let Some(painted) = self.screen.window_dividers.get_mut(y) {
                     *painted = false;
                 }
             }
         }
+
+        let mut help_cache = std::mem::take(&mut self.screen.help);
+        let book = if finder_rect.is_none() && popup_rect.is_none() && self.prompt.is_none() {
+            self.visible_help()
+        } else {
+            None
+        };
+        if let Some(old) = help_cache.prepare(book, *active_rect, screen_cursor, completion_rect) {
+            for y in old.y as usize..old.y as usize + old.height {
+                if let Some(line) = self.screen.lines.get_mut(y) {
+                    *line = None;
+                }
+                self.screen.window_render.invalidate_rows(y, 1);
+                self.screen
+                    .completion
+                    .invalidate_underpaint(old.x as usize, y, old.width);
+            }
+        }
+        self.screen.help = help_cache;
 
         let mut selected_tree_row = 0;
         let mut search_cursor: Option<usize> = None;
@@ -2721,12 +2879,14 @@ impl Editor {
             }
         }
 
-        for y in 0..height {
-            let index = y + self.scroll_row;
+        let diagnostics = self.lsp.diagnostics(&self.doc);
+        for y in pane_y..status_y {
+            let index = y - pane_y + self.scroll_row;
             let line = self.doc.lines.get(index);
             let content = line.map(Vec::as_slice);
             let active = index == self.doc.row && line.is_some();
-            let number = gutter_number(index, self.doc.row, self.doc.lines.len(), gutter_width);
+            let mut number = gutter_number(index, self.doc.row, self.doc.lines.len(), gutter_width);
+            let diagnostic_color = diagnostics::gutter(diagnostics, index, &mut number);
 
             let old = self.screen.lines[y].as_ref();
             let text_stale = old.is_none_or(|painted| {
@@ -2735,7 +2895,8 @@ impl Editor {
             let highlight_changed = old.is_none_or(|painted| painted.active != active);
             let selected = self
                 .selection
-                .and_then(|range| range.columns(index, line.map_or(0, Vec::len)));
+                .and_then(|range| range.columns(index, line.map_or(0, Vec::len)))
+                .or_else(|| if active { self.search_columns() } else { None });
             let selection_changed = old.is_none_or(|painted| painted.selected != selected);
             let gutter_changed = old.is_none_or(|painted| painted.gutter != number);
             let syntax_stale =
@@ -2746,12 +2907,17 @@ impl Editor {
             if !paint_text && !gutter_changed {
                 continue;
             }
+            self.screen.help.invalidate_row(y);
             if gutter_width > 0 && (paint_text || gutter_changed) {
                 queue!(
                     output,
                     MoveTo(pane_x as u16, y as u16),
                     SetBackgroundColor(GUTTER_BG),
-                    SetForegroundColor(if active { CURRENT_NUMBER_FG } else { GUTTER_FG }),
+                    SetForegroundColor(diagnostic_color.unwrap_or(if active {
+                        CURRENT_NUMBER_FG
+                    } else {
+                        GUTTER_FG
+                    })),
                     Print(&number),
                     ResetColor
                 )?;
@@ -2857,8 +3023,6 @@ impl Editor {
         self.draw_other_windows(
             output,
             &layout,
-            height,
-            rows,
             size_changed || sidebar_changed || layout_changed || syntax_changed,
         )?;
         self.screen
@@ -2866,7 +3030,10 @@ impl Editor {
             .resize(rows.saturating_sub(1) as usize, false);
         for y in 0..rows.saturating_sub(1) as usize {
             if !self.screen.window_dividers[y] {
-                for rect in layout.iter().take(layout.len().saturating_sub(1)) {
+                for rect in layout
+                    .iter()
+                    .filter(|r| r.x + r.width < width && (r.y..r.y + r.height).contains(&y))
+                {
                     let x = rect.x + rect.width;
                     queue!(
                         output,
@@ -2930,8 +3097,9 @@ impl Editor {
             let dirty = self.dirty_buffers();
             let save_hint = if dirty > 0 { "  SPC b s" } else { "" };
             let plugin_hint = self.plugin_status_hint();
+            let issues = diagnostics::summary(self.lsp.diagnostics(&self.doc));
             let status = format!(
-                " {mark} Remacs [{mode}] | B {}/{}  ●{dirty}{save_hint}{plugin_hint} | {filename} | {language}{pane} | Ln {}, Col {} ",
+                " {mark} Remacs [{mode}]{issues} | B {}/{}  ●{dirty}{save_hint}{plugin_hint} | {filename} | {language}{pane} | Ln {}, Col {} ",
                 self.active_slot + 1, self.slots.len(),
                 self.doc.row + 1, self.doc.col + 1
             );
@@ -2945,7 +3113,7 @@ impl Editor {
                     .unwrap_or_else(|| "[No Name]".into());
                 fit_cells(
                     &format!(
-                        " ▶ W{}{plugin_hint} {}{filename} [{mode}] | Ln {}, Col {} ",
+                        " ▶ W{}{issues}{plugin_hint} {}{filename} [{mode}] | Ln {}, Col {} ",
                         self.windows[self.active_window].id,
                         if self.doc.dirty { "● " } else { "" },
                         self.doc.row + 1,
@@ -2959,12 +3127,21 @@ impl Editor {
             if self.screen.status.as_deref() != Some(status.as_str()) {
                 queue!(
                     output,
-                    MoveTo(if has_splits { pane_x as u16 } else { 0 }, rows - 2),
+                    MoveTo(if has_splits { pane_x as u16 } else { 0 }, status_y as u16),
                     SetBackgroundColor(Color::DarkGrey),
                     SetForegroundColor(Color::White),
                     Print(&status),
                     ResetColor
                 )?;
+                self.screen
+                    .finder
+                    .invalidate_underpaint(pane_x, status_y, pane_width);
+                self.screen
+                    .terminal
+                    .invalidate_underpaint(pane_x, status_y, pane_width);
+                self.screen
+                    .completion
+                    .invalidate_underpaint(pane_x, status_y, pane_width);
                 self.screen.status = Some(status);
             }
         }
@@ -2973,11 +3150,13 @@ impl Editor {
                 Some(Prompt::SaveAs(name)) => format!("Save file: {name}"),
                 Some(Prompt::Open(name)) => format!("Find file: {name}"),
                 Some(Prompt::Command(command)) => format!(":{command}"),
+                Some(Prompt::Search(search)) => search.label(),
                 Some(Prompt::Quit) => format!(
                     "Discard unsaved changes in {} buffer(s) and quit? (y/n)", self.dirty_buffers()
                 ),
                 None if self.mason_picker.is_some() =>
                     "MASON  ↑↓ Select · Enter Install · Ctrl+U Update · Ctrl+S Sync · Ctrl+R Update All".into(),
+                None if picking_diagnostics => "DIAGNOSTICS  Type to filter · ↑↓ Choose · Enter Jump · Esc Cancel".into(),
                 None if self.buffer_picker.is_some() =>
                     "BUFFERS  Type to filter · ↑↓ Choose · Enter Switch · Esc Cancel".into(),
                 None if self.completion_menu.is_some() => {
@@ -2985,6 +3164,12 @@ impl Editor {
                         " · Type for more"
                     } else { "" };
                     format!("COMPLETE  ↑↓ Choose · Tab Accept · Ctrl+G Dismiss · Enter Newline{more}")
+                }
+                None if self.visible_help().is_some() => {
+                    let overloads = if self.visible_help().is_some_and(|book| book.pages.len() > 1) {
+                        " · Alt+[ / Alt+] Overloads"
+                    } else { "" };
+                    format!("HELP  Alt+↑↓ Scroll{overloads} · Ctrl+G Dismiss")
                 }
                 None if self.tree.as_ref().is_some_and(|tree| tree.focused) =>
                     "TREE  / or f Find  j/k Move  l/Enter Open  . Hidden  r Refresh  Tab/Esc Editor  q Close".into(),
@@ -3009,6 +3194,8 @@ impl Editor {
                 .paint(output, rect, &menu.labels, menu.selected)?;
         }
 
+        self.screen.help.paint(output)?;
+
         // Overlay the fully visible fzf-style picker after the normal editor
         // and sidebar have painted; only changed popup rows are output.
         if let Some(rect) = finder_rect {
@@ -3025,9 +3212,16 @@ impl Editor {
                     .finder
                     .paint(output, rect, finder, PickerKind::Hover)?;
             } else if let Some(finder) = buffer_view.as_ref() {
-                self.screen
-                    .finder
-                    .paint(output, rect, finder, PickerKind::Buffers)?;
+                self.screen.finder.paint(
+                    output,
+                    rect,
+                    finder,
+                    if picking_diagnostics {
+                        PickerKind::Diagnostics
+                    } else {
+                        PickerKind::Buffers
+                    },
+                )?;
             } else if let Some(finder) = tree_view.as_ref().and_then(|view| view.finder.as_ref()) {
                 self.screen
                     .finder
@@ -3062,6 +3256,7 @@ impl Editor {
                 rows.saturating_sub(1),
             ),
             Some(Prompt::Command(command)) => (1 + command.chars().count(), rows.saturating_sub(1)),
+            Some(Prompt::Search(search)) => (search.cursor(), rows.saturating_sub(1)),
             Some(Prompt::Quit) => (0, rows.saturating_sub(1)),
             None if finder_rect.is_some() => {
                 let rect = finder_rect.unwrap();
@@ -3082,13 +3277,7 @@ impl Editor {
                     selected_tree_row as u16
                 },
             ),
-            None => (
-                pane_x
-                    + gutter_width
-                    + visual_column(&self.doc.line()[..self.doc.col])
-                        .saturating_sub(self.scroll_col),
-                self.doc.row.saturating_sub(self.scroll_row) as u16,
-            ),
+            None => (screen_cursor.0, screen_cursor.1 as u16),
         };
         if cols > 0 && rows > 0 {
             queue!(
@@ -3443,6 +3632,9 @@ fn main() -> io::Result<()> {
         let delay = if !editor.terminals.is_empty()
             || editor.completion_due.is_some()
             || editor.completion_pending.is_some()
+            || editor.help.pending.is_some()
+            || editor.help.due.is_some()
+            || editor.help.resolve_due.is_some()
         {
             Duration::from_millis(24)
         } else {
@@ -3640,6 +3832,83 @@ mod tests {
     }
 
     #[test]
+    fn external_change_blocks_write_quit_even_when_clean_and_force_resets_baseline() {
+        let root = temporary_buffer_project();
+        let file = root.join("one.rs");
+        let mut editor = Editor::new(Document::open(file.clone()).unwrap());
+        std::fs::write(&file, "ONE\nsecond\nthird\n").unwrap();
+        editor.command("wq");
+        assert!(editor.running);
+        assert!(editor.message.contains("changed on disk"));
+        editor.doc.insert('!');
+        editor.command("w");
+        assert!(editor.doc.dirty);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "ONE\nsecond\nthird\n"
+        );
+        editor.command("w!");
+        assert!(!editor.doc.dirty);
+        editor.doc.backspace();
+        editor.command("w");
+        assert!(!editor.doc.dirty);
+        assert_eq!(
+            std::fs::read_to_string(file).unwrap(),
+            "one\nsecond\nthird\n"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn save_all_preserves_deleted_files_and_conflicts_but_saves_other_buffers() {
+        let root = temporary_buffer_project();
+        let file = root.join("one.rs");
+        let new = root.join("new.txt");
+        let mut editor = Editor::new(Document::open(file.clone()).unwrap());
+        editor.doc.insert('X');
+        std::fs::remove_file(&file).unwrap();
+        editor.open(new.to_string_lossy().into_owned());
+        editor.doc.insert('Y');
+        std::fs::write(&new, "external").unwrap();
+        editor.open(root.join("two.md").to_string_lossy().into_owned());
+        editor.doc.insert('Z');
+        editor.command("wa");
+        assert!(editor.message.contains("2 failed"));
+        assert_eq!(editor.dirty_buffers(), 2);
+        assert!(!file.exists());
+        assert_eq!(std::fs::read_to_string(new).unwrap(), "external");
+        assert_eq!(
+            std::fs::read_to_string(root.join("two.md")).unwrap(),
+            "Z# two\n"
+        );
+        editor.switch_buffer(0);
+        editor.command("w!");
+        assert!(std::fs::read_to_string(file).unwrap().starts_with('X'));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn save_as_requires_explicit_overwrite_and_keeps_original_identity_on_failure() {
+        let root = temporary_buffer_project();
+        let first = root.join("one.rs");
+        let second = root.join("two.md");
+        let mut editor = Editor::new(Document::open(first.clone()).unwrap());
+        editor.doc.insert('X');
+        editor.command(&format!("w {}", second.display()));
+        assert!(editor.doc.dirty);
+        assert_eq!(editor.doc.path.as_ref(), Some(&first));
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "# two\n");
+        editor.command(&format!("w! {}", second.display()));
+        assert_eq!(editor.doc.path.as_ref(), Some(&second));
+        assert!(std::fs::read_to_string(&second).unwrap().starts_with('X'));
+        editor.open(first.to_string_lossy().into_owned());
+        editor.command(&format!("w! {}", second.display()));
+        assert!(editor.message.contains("already open"));
+        assert!(std::fs::read_to_string(second).unwrap().starts_with('X'));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn save_all_skips_unnamed_buffers_without_discarding_changes() {
         let root = temporary_buffer_project();
         let mut editor = Editor::new(Document::empty());
@@ -3660,7 +3929,7 @@ mod tests {
         assert!(editor.doc.path.is_none());
         assert!(editor.doc.dirty);
         assert_eq!(editor.doc.line().first(), Some(&'!'));
-        editor.set_path_and_save(root.join("scratch.txt"));
+        editor.save(Some(root.join("scratch.txt")), false);
         assert_eq!(editor.dirty_buffers(), 0);
         assert_eq!(
             std::fs::read_to_string(root.join("scratch.txt")).unwrap(),
@@ -4191,7 +4460,7 @@ mod tests {
         editor.open(root.join("broken.bin").to_string_lossy().into_owned());
         assert_eq!(editor.active_slot, 1);
         assert_eq!(editor.slots.len(), 2);
-        editor.set_path_and_save(root.join("one.rs"));
+        editor.save(Some(root.join("one.rs")), false);
         assert!(
             editor.doc.path.as_ref().unwrap().ends_with("two.md"),
             "save-as cannot overwrite a file already open in another buffer"
@@ -5067,6 +5336,7 @@ mod tests {
     fn pasted_search_query_is_literal_bounded_and_selects_first_match() {
         let mut editor = Editor::new(Document::empty());
         editor.buffer_picker = Some(BufferPicker {
+            diagnostics: false,
             query: "a".into(),
             selected: 4,
         });

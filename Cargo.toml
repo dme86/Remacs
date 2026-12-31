@@ -10,6 +10,7 @@ repository = "https://github.com/dme86/Remacs"
 # Native macOS pasteboard and Linux X11/Wayland clipboard (text only).
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 crossterm = "0.28"
+regex = "1"
 unicode-width = "0.2"
 two-face = { version = "0.5.2", features = ["syntect-default-onig"] }
 mlua = { version = "0.11", features = ["lua54", "vendored"] }
@@ -41,3 +42,11 @@ vt100 = "0.18"
 
 # Canonical file:// URI handling for LSP workspaces and non-ASCII file paths
 url = "2.5"
+
+# Avoid keeping incremental object graphs for each checkout and test binary.
+[profile.dev]
+incremental = false
+debug = "line-tables-only"
+
+[profile.release]
+strip = "debuginfo"

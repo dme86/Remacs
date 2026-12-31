@@ -207,9 +207,19 @@ The existing focus-changing shortcuts retain their availability across panes.
 
 The default policy is in [`lua/defaults.lua`](../lua/defaults.lua), using this
 same API. It registers named commands such as `save`, `save_all`, `buffer_next`,
-`undo`, `insert_mode`, `select_function` and `scroll_down_half`, plus the existing
+`undo`, `insert_mode`, `select_function`, `scroll_down_half`, `search_forward`,
+`search_backward`, `search_next` and `search_previous`, plus the existing
 command aliases (`w`, `q`, `bn`, `bd`, and so on). You can invoke these commands
 from your own Lua instead of reproducing native behavior.
+
+The `signature` command requests help for the current call. It is bound to
+`ctrl-k` in Insert mode. For example, add another binding with
+`remacs.keymap.set("insert", "alt-s", "signature")`. The arguments `off` and
+`on` control automatic signature requests for this session.
+
+The `diagnostics` command opens a filtered list for the current buffer.
+`diagnostic_next`, `diagnostic_previous` and `diagnostic_line` navigate or
+display messages from the most recent matching server report.
 
 `remacs.core(name, arguments)` queues a native primitive. It is the low-level
 bridge used by default commands and bundled plugins. Prefer named commands and
@@ -263,13 +273,15 @@ local current = remacs.window.current()
 local windows = remacs.window.list()
 
 remacs.window.split()                  -- same buffer, focus new right-hand view
+remacs.window.hsplit()                 -- focus a new view below this one
+remacs.window.hsplit("notes.txt")      -- open a file in the lower view
 remacs.window.split("notes.txt")       -- open a file in the new view
 remacs.window.focus(current)           -- focus a stable window ID
 remacs.window.close(current)           -- close one view, retain its buffer
 remacs.window.only()                   -- keep only the focused view
 remacs.window.resize(5)                -- grow focused view by five columns
 remacs.window.resize(-5)               -- shrink focused view by five columns
-remacs.window.equalize()               -- restore equal widths
+remacs.window.equalize()               -- balance both dimensions
 ```
 
 These operations use the same deferred action queue as buffer writes. Reading
@@ -283,15 +295,16 @@ session.
 List entries contain `id`, `buffer`, `active`, `row`, `col`, `scroll_row`,
 `scroll_col` and `weight`. Cursor and scrolling coordinates are one-based.
 Cursor columns count Unicode scalar values; horizontal scrolling counts terminal
-cells, accounting for wide characters and expanded tabs. `weight` is the
-relative layout weight, rather than a fixed pixel width. Terminal resizing
+cells, accounting for wide characters and expanded tabs. `weight` records the
+last explicit resize span and resets to 1 after equalizing. Terminal resizing
 preserves views and shows the focused window when space is limited.
 
-The default commands are `window_split`, `window_next`, `window_previous`,
+The default commands are `window_split`, `window_hsplit`, `window_up`,
+`window_down`, `window_taller`, `window_shorter`, `window_next`, `window_previous`,
 `window_left`, `window_right`, `window_close`, `window_only`, `window_grow`,
 `window_shrink` and `window_equalize`. They are bound under `space w` and
-`ctrl-w` in Normal mode. Global Emacs-style aliases are `ctrl-x 3`, `ctrl-x o`,
-`ctrl-x 0` and `ctrl-x 1`. The command aliases `vsplit` / `vs` accept an optional
+`ctrl-w` in Normal mode. Global Emacs-style aliases are `ctrl-x 2`, `ctrl-x 3`, `ctrl-x o`,
+`ctrl-x 0` and `ctrl-x 1`. The command aliases `split` / `sp` and `vsplit` / `vs` accept an optional
 file; `close`, `only` and `wincmd` expose the same operations. Existing `q`,
 `q!` and `wq` retain their whole-editor behavior. `Ctrl+W` and `Ctrl+X`
 window prefixes also work while the file tree has focus.
@@ -402,9 +415,7 @@ Rust editor reference across another callback.
 Run the project's regular checks after changing the API or bundled plugins:
 
 ```sh
-cargo fmt --check
-cargo test
-cargo clippy --all-targets -- -D warnings
+./dev
 ```
 
 Runtime tests cover shared module state, command/key/hook dispatch and reload

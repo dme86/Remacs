@@ -260,6 +260,10 @@ function r.window.split(path)
   assert(path == nil or (type(path) == "string" and path ~= ""), "path must be nonempty")
   queue({ kind = "window", op = "split", path = path })
 end
+function r.window.hsplit(path)
+  assert(path == nil or (type(path) == "string" and path ~= ""), "path must be nonempty")
+  queue({ kind = "window", op = "hsplit", path = path })
+end
 function r.window.focus(id) queue({ kind = "window", op = "focus", id = window_id(id) }) end
 function r.window.close(id) queue({ kind = "window", op = "close", id = window_id(id) }) end
 function r.window.only(id) queue({ kind = "window", op = "only", id = window_id(id) }) end

@@ -37,7 +37,12 @@ impl Project {
 
     pub(super) fn git(&self, args: &[&str]) {
         let result = Command::new("git")
-            .args(["-c", "core.hooksPath=/dev/null"])
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgSign=false",
+            ])
             .args(args)
             .current_dir(&self.0)
             .output()

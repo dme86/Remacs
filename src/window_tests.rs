@@ -641,3 +641,102 @@ fn split_tab_shortcut_leaves_insert_visual_prompt_picker_and_terminal_input_alon
         Some("shell")
     );
 }
+
+#[test]
+fn mixed_splits_keep_distinct_views_and_resize_the_nearest_boundary() {
+    let mut e = editor("first\nsecond\nthird");
+    let first = e.active_window_id();
+    for key in " ws".chars() {
+        e.key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE), 28);
+    }
+    assert_eq!(e.windows.len(), 2);
+    let second = e.active_window_id();
+    e.doc.row = 2;
+    e.command("vs");
+    let third = e.active_window_id();
+    let panes = e.current_layout();
+    assert_eq!(panes[0].width, 160);
+    assert_eq!(panes[0].height, panes[1].y);
+    assert_eq!(panes[1].y, panes[2].y);
+    assert_eq!(panes[1].width + panes[2].width + 1, 160);
+    e.command("wincmd +");
+    let grown = e.current_layout();
+    assert_eq!(grown[2].height, panes[2].height + 2);
+    assert_eq!(grown[2].y + grown[2].height, 29);
+    e.command("wincmd h");
+    assert_eq!(e.active_window_id(), second);
+    e.command("wincmd k");
+    assert_eq!(e.active_window_id(), first);
+    assert_eq!(e.doc.row, 0);
+    e.command("wincmd j");
+    assert_eq!(e.doc.row, 2);
+    assert!(e.window_focus(third));
+    e.command("close");
+    assert_eq!(e.current_layout()[1].width, 160);
+    e.command("only");
+    assert_eq!(e.current_layout().len(), 1);
+    assert_eq!(e.current_layout()[0].height, 29);
+}
+
+#[test]
+fn horizontal_split_obeys_minimum_size_and_lua_opens_a_file() {
+    let mut e = editor("one");
+    e.screen.size = Some((100, 6));
+    e.command("split");
+    assert_eq!(e.windows.len(), 1);
+    assert!(e.message.contains("height"));
+    e.screen.size = Some((100, 24));
+    let project = Project::new();
+    let other = project.file("bottom.txt", "two");
+    e.command(&format!(
+        "lua remacs.window.hsplit([[{}]])",
+        other.display()
+    ));
+    assert_eq!(e.doc.lsp_text(), "two");
+    assert_eq!(e.layout_at(100, 0, 6).len(), 1);
+    assert_eq!(e.layout_at(100, 0, 24).len(), 2);
+    e.command("wincmd k");
+    assert_eq!(e.doc.lsp_text(), "one");
+    e.command("close");
+    assert_eq!(e.doc.lsp_text(), "two");
+}
+
+#[test]
+fn nested_splits_render_both_status_lines_and_restore_overlays() {
+    use std::num::NonZeroU16;
+    let mut e = editor("top\nsecond\nbottom");
+    e.command("sp");
+    e.doc.row = 2;
+    e.scroll_row = 2;
+    e.command("vs");
+    let mut parser = vt100::Parser::new(
+        NonZeroU16::new(25).unwrap(),
+        NonZeroU16::new(100).unwrap(),
+        0,
+    );
+    let frame = |e: &mut Editor, parser: &mut vt100::Parser| {
+        let mut bytes = Vec::new();
+        e.draw_at(&mut bytes, 100, 25).unwrap();
+        parser.process(&bytes);
+    };
+    frame(&mut e, &mut parser);
+    let contents = parser.screen().contents();
+    assert!(contents.lines().next().unwrap().contains("top"));
+    assert!(contents.lines().nth(11).unwrap().contains("W1"));
+    assert_eq!(
+        contents.lines().nth(12).unwrap().matches("bottom").count(),
+        2
+    );
+    assert_eq!(parser.screen().cursor_position().0, 12);
+    e.open_buffer_picker();
+    frame(&mut e, &mut parser);
+    e.buffer_picker = None;
+    frame(&mut e, &mut parser);
+    // The global minibuffer reports the most recent command. Compare the pane rows.
+    assert!(parser
+        .screen()
+        .contents()
+        .lines()
+        .take(24)
+        .eq(contents.lines().take(24)));
+}

@@ -874,6 +874,7 @@ dependencies = [
  "crossterm",
  "mlua",
  "portable-pty",
+ "regex",
  "serde",
  "serde_json",
  "tree-sitter",

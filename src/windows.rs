@@ -13,7 +13,7 @@ pub(super) struct Window {
     pub col: usize,
     pub scroll_row: usize,
     pub scroll_col: usize,
-    /// Relative share of columns beyond the minimum pane width.
+    /// Lua layout-change marker. Explicit resizing records the resulting span.
     pub weight: u32,
 }
 
@@ -36,6 +36,202 @@ pub(super) struct PaneRect {
     pub window: usize,
     pub x: usize,
     pub width: usize,
+    pub y: usize,
+    /// Total rows, including the status line.
+    pub height: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Axis {
+    Columns,
+    Rows,
+}
+use Axis::{Columns, Rows};
+
+// Leaves are in the same order as Editor::windows. Internal nodes own only
+// geometry, never document data or a second copy of the active view.
+#[derive(Default)]
+pub(super) enum Layout {
+    #[default]
+    Leaf,
+    Split {
+        axis: Axis,
+        children: Box<[Layout; 2]>,
+        ratio: Option<(usize, usize)>,
+    },
+}
+
+impl PaneRect {
+    fn span(self, axis: Axis) -> usize {
+        if axis == Columns {
+            self.width
+        } else {
+            self.height
+        }
+    }
+    fn start(self, axis: Axis) -> usize {
+        if axis == Columns {
+            self.x
+        } else {
+            self.y
+        }
+    }
+}
+
+impl Layout {
+    fn count(&self) -> usize {
+        match self {
+            Self::Leaf => 1,
+            Self::Split { children, .. } => children[0].count() + children[1].count(),
+        }
+    }
+
+    fn minimum(&self, dimension: Axis) -> usize {
+        match self {
+            Self::Leaf => {
+                if dimension == Columns {
+                    MIN_WINDOW_WIDTH
+                } else {
+                    3
+                }
+            }
+            Self::Split { axis, children, .. } => {
+                let [a, b] = children.each_ref().map(|child| child.minimum(dimension));
+                if *axis == dimension {
+                    a + b + usize::from(dimension == Columns)
+                } else {
+                    a.max(b)
+                }
+            }
+        }
+    }
+
+    fn branch(children: &[Layout; 2], index: usize) -> (usize, usize) {
+        let n = children[0].count();
+        if index < n {
+            (0, index)
+        } else {
+            (1, index - n)
+        }
+    }
+
+    fn split(&mut self, index: usize, direction: Axis) {
+        match self {
+            Self::Leaf => {
+                *self = Self::Split {
+                    axis: direction,
+                    children: Box::default(),
+                    ratio: Some((1, 2)),
+                }
+            }
+            Self::Split { children, .. } => {
+                let (side, local) = Self::branch(children, index);
+                children[side].split(local, direction);
+            }
+        }
+    }
+
+    fn remove(&mut self, index: usize) {
+        if let Self::Split { children, .. } = self {
+            let (side, local) = Self::branch(children, index);
+            if matches!(children[side], Self::Leaf) {
+                *self = std::mem::take(&mut children[1 - side]);
+            } else {
+                children[side].remove(local);
+            }
+        }
+    }
+
+    fn equalize(&mut self) {
+        if let Self::Split {
+            children, ratio, ..
+        } = self
+        {
+            *ratio = None;
+            for child in children.iter_mut() {
+                child.equalize();
+            }
+        }
+    }
+
+    fn place(&self, rect: PaneRect, out: &mut Vec<PaneRect>) {
+        let Self::Split {
+            axis,
+            children,
+            ratio,
+        } = self
+        else {
+            out.push(PaneRect {
+                window: out.len(),
+                ..rect
+            });
+            return;
+        };
+        let [a, b] = children.each_ref().map(|child| child.minimum(*axis));
+        let gap = usize::from(*axis == Columns);
+        let space = rect.span(*axis) - gap;
+        let first = match ratio {
+            Some((num, den)) => space * num / den,
+            // Include the divider when distributing equal-sized columns.
+            None => ((space + 2 * gap) * (a + gap) / (a + b + 2 * gap)).saturating_sub(gap),
+        }
+        .clamp(a, space - b);
+        let mut left = rect;
+        let mut right = rect;
+        if *axis == Columns {
+            left.width = first;
+            right.x += first + gap;
+            right.width = space - first;
+        } else {
+            left.height = first;
+            right.y += first;
+            right.height = space - first;
+        }
+        children[0].place(left, out);
+        children[1].place(right, out);
+    }
+
+    // Resize the nearest enclosing split on this axis, keeping all children visible.
+    fn resize(&mut self, index: usize, rects: &[PaneRect], direction: Axis, delta: isize) -> bool {
+        let Self::Split {
+            axis,
+            children,
+            ratio,
+        } = self
+        else {
+            return false;
+        };
+        let (side, local) = Self::branch(children, index);
+        let mid = children[0].count();
+        let subset = if side == 0 {
+            &rects[..mid]
+        } else {
+            &rects[mid..]
+        };
+        if children[side].resize(local, subset, direction, delta) {
+            return true;
+        }
+        if *axis != direction {
+            return false;
+        }
+        let span = |group: &[PaneRect]| {
+            let last = group.last().unwrap();
+            last.start(direction) + last.span(direction) - group[0].start(direction)
+        };
+        let first = span(&rects[..mid]);
+        let total = first + span(&rects[mid..]);
+        let change = if side == 0 {
+            delta
+        } else {
+            delta.saturating_neg()
+        };
+        let width = first.saturating_add_signed(change).clamp(
+            children[0].minimum(direction),
+            total - children[1].minimum(direction),
+        );
+        *ratio = Some((width, total));
+        true
+    }
 }
 
 impl Editor {
@@ -93,6 +289,7 @@ impl Editor {
 
     fn reset_window_input(&mut self) {
         self.dismiss_completion();
+        self.dismiss_help();
         self.lsp.cancel_navigation();
         self.hover_popup = None;
         self.mode = Mode::Normal;
@@ -162,97 +359,103 @@ impl Editor {
         self.window_focus(self.windows[index].id);
     }
 
-    pub(super) fn window_direction(&mut self, right: bool) {
-        let index = if right {
-            (self.active_window + 1).min(self.windows.len() - 1)
-        } else {
-            self.active_window.saturating_sub(1)
+    pub(super) fn window_direction(&mut self, axis: Axis, forward: bool) {
+        let layout = self.current_layout();
+        if layout.len() == 1 {
+            return;
+        }
+        let here = layout[self.active_window];
+        let other = if axis == Columns { Rows } else { Columns };
+        let gap = usize::from(axis == Columns);
+        let overlap = |pane: &PaneRect| {
+            let end = |r: PaneRect| r.start(other) + r.span(other);
+            end(here)
+                .min(end(*pane))
+                .saturating_sub(here.start(other).max(pane.start(other)))
         };
-        self.window_focus(self.windows[index].id);
+        let target = layout
+            .iter()
+            .filter(|pane| {
+                let (before, after) = if forward {
+                    (here, **pane)
+                } else {
+                    (**pane, here)
+                };
+                before.start(axis) + before.span(axis) + gap == after.start(axis)
+                    && overlap(pane) > 0
+            })
+            .max_by_key(|pane| overlap(pane));
+        if let Some(target) = target {
+            self.window_focus(self.windows[target.window].id);
+        }
     }
 
-    fn window_dimensions(&self) -> (usize, usize) {
-        let (cols, _) = self
+    pub(super) fn current_layout(&self) -> Vec<PaneRect> {
+        let (cols, rows) = self
             .screen
             .size
             .or_else(|| terminal::size().ok())
             .unwrap_or((120, 30));
         let cols = cols as usize;
         let sidebar = tree_sidebar_width(cols, self.tree.as_ref().is_some_and(|tree| tree.visible));
-        (cols, sidebar)
+        self.layout_at(cols, sidebar, rows)
     }
 
+    #[cfg(test)]
     pub(super) fn window_layout(&self, columns: usize, sidebar_width: usize) -> Vec<PaneRect> {
-        let available = columns.saturating_sub(sidebar_width);
-        let count = self.windows.len();
-        if count == 1 || available < MIN_WINDOW_WIDTH.saturating_mul(count) + count - 1 {
-            // Terminal resizing never destroys views; temporarily give the
-            // selected window all available space and restore siblings later.
-            return vec![PaneRect {
-                window: self.active_window,
-                x: sidebar_width,
-                width: available,
-            }];
+        self.layout_at(
+            columns,
+            sidebar_width,
+            self.screen.size.map_or(30, |size| size.1),
+        )
+    }
+
+    pub(super) fn layout_at(
+        &self,
+        columns: usize,
+        sidebar_width: usize,
+        rows: u16,
+    ) -> Vec<PaneRect> {
+        let root = PaneRect {
+            window: self.active_window,
+            x: sidebar_width,
+            y: 0,
+            width: columns.saturating_sub(sidebar_width),
+            height: rows.saturating_sub(1) as usize,
+        };
+        if root.width < self.layout.minimum(Columns) || root.height < self.layout.minimum(Rows) {
+            return vec![root];
         }
-        let extra = available - (MIN_WINDOW_WIDTH * count + count - 1);
-        let total: u64 = self
-            .windows
-            .iter()
-            .map(|window| u64::from(window.weight))
-            .sum();
-        let mut widths: Vec<usize> = self
-            .windows
-            .iter()
-            .map(|window| {
-                MIN_WINDOW_WIDTH
-                    + (extra as u64 * u64::from(window.weight))
-                        .checked_div(total)
-                        .map_or(extra / count, |share| share as usize)
-            })
-            .collect();
-        let spare = available - (widths.iter().sum::<usize>() + count - 1);
-        for width in widths.iter_mut().take(spare) {
-            *width += 1;
-        }
-        let mut x = sidebar_width;
-        widths
-            .into_iter()
-            .enumerate()
-            .map(|(window, width)| {
-                let pane = PaneRect { window, x, width };
-                x += width + 1;
-                pane
-            })
-            .collect()
+        let mut panes = Vec::with_capacity(self.windows.len());
+        self.layout.place(root, &mut panes);
+        panes
     }
 
     pub(super) fn window_split(&mut self) -> bool {
+        self.split_axis(Columns)
+    }
+
+    pub(super) fn split_axis(&mut self, axis: Axis) -> bool {
         if self.windows.len() >= MAX_WINDOWS {
             self.message = format!("At most {MAX_WINDOWS} windows can be open");
             return false;
         }
-        let (columns, sidebar) = self.window_dimensions();
-        let layout = self.window_layout(columns, sidebar);
-        let Some(pane) = layout.iter().find(|pane| pane.window == self.active_window) else {
-            return false;
-        };
-        if layout.len() != self.windows.len() || pane.width < MIN_WINDOW_WIDTH * 2 + 1 {
-            self.message =
-                "Not enough width to split this window (need at least 41 columns)".into();
+        let layout = self.current_layout();
+        let minimum = 2 * Layout::Leaf.minimum(axis) + usize::from(axis == Columns);
+        if layout.len() != self.windows.len() || layout[self.active_window].span(axis) < minimum {
+            self.message = if axis == Columns {
+                "Not enough width to split this window (need at least 41 columns)"
+            } else {
+                "Not enough height to split this window (need at least 6 rows)"
+            }
+            .into();
             return false;
         }
-        let width = pane.width;
         self.save_active_window();
-        for pane in &layout {
-            self.windows[pane.window].weight = (pane.width - MIN_WINDOW_WIDTH) as u32;
-        }
-        let left = (width - 1) / 2;
-        let right = width - 1 - left;
-        self.windows[self.active_window].weight = (left - MIN_WINDOW_WIDTH) as u32;
+        self.layout.split(self.active_window, axis);
         let mut next = self.windows[self.active_window].clone();
         next.id = self.next_window_id;
         self.next_window_id += 1;
-        next.weight = (right - MIN_WINDOW_WIDTH) as u32;
         let id = next.id;
         self.windows.insert(self.active_window + 1, next);
         self.window_focus(id);
@@ -281,6 +484,7 @@ impl Editor {
             };
             self.window_focus(self.windows[next].id);
         }
+        self.layout.remove(index);
         self.windows.remove(index);
         if self.active_window > index {
             self.active_window -= 1;
@@ -301,6 +505,7 @@ impl Editor {
         self.save_active_window();
         let mut window = self.windows[self.active_window].clone();
         window.weight = 1;
+        self.layout = Layout::Leaf;
         self.windows = vec![window];
         self.active_window = 0;
         self.invalidate_window_view();
@@ -309,6 +514,7 @@ impl Editor {
     }
 
     pub(super) fn window_equalize(&mut self) {
+        self.layout.equalize();
         for window in &mut self.windows {
             window.weight = 1;
         }
@@ -316,39 +522,20 @@ impl Editor {
     }
 
     pub(super) fn window_resize(&mut self, delta: isize) {
-        if self.windows.len() == 1 {
-            self.message = "Only one window is open".into();
+        self.resize_axis(Columns, delta);
+    }
+
+    pub(super) fn resize_axis(&mut self, axis: Axis, delta: isize) {
+        let panes = self.current_layout();
+        if panes.len() != self.windows.len()
+            || !self.layout.resize(self.active_window, &panes, axis, delta)
+        {
+            self.message = "No visible split to resize in this direction".into();
             return;
         }
-        let (columns, sidebar) = self.window_dimensions();
-        let layout = self.window_layout(columns, sidebar);
-        if layout.len() != self.windows.len() {
-            self.message = "Terminal too narrow to resize windows".into();
-            return;
+        for pane in self.current_layout() {
+            self.windows[pane.window].weight = pane.span(axis) as u32;
         }
-        let neighbor = if self.active_window + 1 < self.windows.len() {
-            self.active_window + 1
-        } else {
-            self.active_window - 1
-        };
-        for pane in &layout {
-            self.windows[pane.window].weight = (pane.width - MIN_WINDOW_WIDTH) as u32;
-        }
-        let donor = if delta >= 0 {
-            neighbor
-        } else {
-            self.active_window
-        };
-        let receiver = if delta >= 0 {
-            self.active_window
-        } else {
-            neighbor
-        };
-        let amount = delta
-            .unsigned_abs()
-            .min(self.windows[donor].weight as usize) as u32;
-        self.windows[donor].weight -= amount;
-        self.windows[receiver].weight += amount;
         self.invalidate_window_view();
     }
 }

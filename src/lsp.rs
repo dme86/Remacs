@@ -221,6 +221,8 @@ pub fn write_frame(writer: &mut impl Write, message: &Value) -> io::Result<()> {
 pub enum RequestKind {
     Definition,
     Hover,
+    Signature,
+    Resolve(usize),
     Completion,
 }
 
@@ -233,6 +235,15 @@ pub struct Target {
 }
 
 pub enum Event {
+    Signature {
+        context: crate::CompletionContext,
+        help: Option<crate::help::Book>,
+    },
+    Resolved {
+        context: crate::CompletionContext,
+        index: usize,
+        help: Option<crate::help::Book>,
+    },
     Definition {
         origin: PathBuf,
         revision: u64,
@@ -274,7 +285,78 @@ impl ServerKey {
     }
 }
 
+#[derive(Debug)]
+pub struct Diagnostic {
+    pub row: usize,
+    pub col: usize,
+    pub level: char,
+    pub message: String,
+}
+
+impl Diagnostic {
+    pub fn label(&self) -> String {
+        format!(
+            "{} {}:{}  {}",
+            self.level,
+            self.row + 1,
+            self.col + 1,
+            self.message
+        )
+    }
+}
+
+fn diagnostics(items: &[Value], text: &str, encoding: Encoding) -> Vec<Diagnostic> {
+    let mut result: Vec<_> = items
+        .iter()
+        .filter_map(|item| {
+            let start = &item["range"]["start"];
+            let row = usize::try_from(start["line"].as_u64()?).ok()?;
+            let col = usize::try_from(start["character"].as_u64()?).ok()?;
+            let level = match item["severity"].as_u64() {
+                Some(1) => 'E',
+                Some(2) => 'W',
+                Some(4) => 'H',
+                _ => 'I',
+            };
+            // Messages come from another process. Keep them single-line and
+            // never pass terminal control sequences through to the renderer.
+            let message = item["message"]
+                .as_str()?
+                .chars()
+                .take(1024)
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            Some(Diagnostic {
+                row,
+                col,
+                level,
+                message,
+            })
+        })
+        .take(2000)
+        .collect();
+    result.sort_by_key(|d| (d.row, d.col));
+    // Convert server coordinates once per publication, not once per frame.
+    let mut lines = text.split('\n').enumerate();
+    let mut cached = None;
+    let mut chars = Vec::new();
+    result.retain_mut(|d| {
+        if cached != Some(d.row) {
+            let Some((_, line)) = lines.find(|(row, _)| *row == d.row) else {
+                return false;
+            };
+            chars.clear();
+            chars.extend(line.trim_end_matches('\r').chars());
+            cached = Some(d.row);
+        }
+        d.col = char_index(&chars, d.col, encoding);
+        true
+    });
+    result
+}
+
 struct Synced {
+    diagnostics: Vec<Diagnostic>,
     revision: u64,
     version: i64,
     text: String,
@@ -292,15 +374,29 @@ struct Requested {
     sent_at: Option<Instant>,
 }
 
+impl Requested {
+    fn context(&self) -> crate::CompletionContext {
+        crate::CompletionContext {
+            origin: self.origin.clone(),
+            revision: self.revision,
+            cursor: (self.row, self.character),
+        }
+    }
+}
+
 struct Server {
     child: Child,
     writer: SyncSender<Value>,
     reader: Receiver<io::Result<Value>>,
     ready: bool,
     started_at: Instant,
+    initialized_at: Option<Instant>,
     initialization_failed: bool,
     sync_kind: u8,
+    save_text: Option<bool>,
     completion_supported: bool,
+    resolve_supported: bool,
+    signature_supported: bool,
     encoding: Encoding,
     documents: HashMap<PathBuf, Synced>,
     deferred: Vec<Requested>,
@@ -373,9 +469,13 @@ impl Server {
             reader,
             ready: false,
             started_at: Instant::now(),
+            initialized_at: None,
             initialization_failed: false,
             sync_kind: 2,
+            save_text: None,
             completion_supported: false,
+            signature_supported: false,
+            resolve_supported: false,
             encoding: Encoding::Utf16,
             documents: HashMap::new(),
             deferred: Vec::new(),
@@ -396,11 +496,21 @@ impl Server {
                     "workspace": {"configuration": true, "workspaceFolders": true},
                     "textDocument": {
                         "synchronization": {"didSave": true},
+                        "publishDiagnostics": {"versionSupport": true},
                         "definition": {"linkSupport": true},
                         "hover": {"contentFormat": ["markdown", "plaintext"]},
+                        "signatureHelp": {
+                            "signatureInformation": {
+                                "documentationFormat": ["markdown", "plaintext"],
+                                "parameterInformation": {"labelOffsetSupport": true},
+                                "activeParameterSupport": true
+                            }
+                        },
                         "completion": {
                             "contextSupport": true,
                             "completionItem": {
+                                "documentationFormat": ["markdown", "plaintext"],
+                                "resolveSupport": {"properties": ["documentation", "detail"]},
                                 "snippetSupport": false,
                                 "insertReplaceSupport": true
                             },
@@ -502,7 +612,7 @@ impl Server {
     fn expire_requests(&mut self) -> bool {
         let now = Instant::now();
         let expired = self.waiting.values().any(|request| {
-            request.kind != RequestKind::Completion
+            matches!(request.kind, RequestKind::Definition | RequestKind::Hover)
                 && request
                     .sent_at
                     .is_some_and(|sent| now.duration_since(sent) >= REQUEST_TIMEOUT)
@@ -525,13 +635,29 @@ impl Server {
         self.deferred.push(request);
     }
 
+    fn publish_diagnostics(&mut self, params: &Value) {
+        let Some(path) = params["uri"].as_str().and_then(path_from_uri) else {
+            return;
+        };
+        let Some(doc) = self.documents.get_mut(&path) else {
+            return;
+        };
+        if !params["version"].is_null() && params["version"].as_i64() != Some(doc.version) {
+            return;
+        }
+        if let Some(items) = params["diagnostics"].as_array() {
+            doc.diagnostics = diagnostics(items, &doc.text, self.encoding);
+        }
+    }
+
     fn handle_message(&mut self, message: Value) -> Vec<Event> {
         let mut events = Vec::new();
         if message.get("method").is_some() {
             if message.get("id").is_some() {
                 self.respond_to_server(&message);
+            } else if message["method"] == "textDocument/publishDiagnostics" {
+                self.publish_diagnostics(&message["params"]);
             }
-            // Diagnostics rendering comes later. Never block on unsolicited messages.
             return events;
         }
         let Some(id) = message["id"].as_i64() else {
@@ -545,6 +671,31 @@ impl Server {
             }
             let cap = &message["result"]["capabilities"];
             self.encoding = Encoding::from_server(cap);
+            self.resolve_supported = cap["completionProvider"]["resolveProvider"] == true;
+            self.signature_supported = cap["signatureHelpProvider"].is_object();
+            if !self.signature_supported {
+                self.deferred.retain(|req| {
+                    if req.kind == RequestKind::Signature {
+                        events.push(Event::Signature {
+                            context: req.context(),
+                            help: None,
+                        });
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            self.save_text = match &cap["textDocumentSync"]["save"] {
+                Value::Bool(true) => Some(false),
+                Value::Object(options) => Some(
+                    options
+                        .get("includeText")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                ),
+                _ => None,
+            };
             self.completion_supported = cap["completionProvider"].is_object();
             self.sync_kind = match cap["textDocumentSync"]
                 .as_u64()
@@ -562,6 +713,7 @@ impl Server {
                 return events;
             }
             self.ready = true;
+            self.initialized_at = Some(Instant::now());
             if !self.completion_supported {
                 // Requests made during startup still complete once, even
                 // when this server does not implement completion.
@@ -580,6 +732,37 @@ impl Server {
             return events;
         };
         let result = &message["result"];
+        // LuaLS can return null while it loads the workspace after initialized.
+        // Retry only during startup. Edits and cancellations discard this request.
+        if matches!(
+            request.kind,
+            RequestKind::Completion | RequestKind::Signature
+        ) && result.is_null()
+            && message.get("error").is_none()
+            && request.attempts < 4
+            && self
+                .initialized_at
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+        {
+            self.defer_retry(request);
+            return events;
+        }
+        match request.kind {
+            RequestKind::Signature => {
+                return vec![Event::Signature {
+                    context: request.context(),
+                    help: crate::help::signatures(result),
+                }]
+            }
+            RequestKind::Resolve(index) => {
+                return vec![Event::Resolved {
+                    context: request.context(),
+                    index,
+                    help: crate::help::completion(result),
+                }]
+            }
+            _ => {}
+        }
         if request.kind == RequestKind::Completion {
             // Completion is invoked often while typing. Empty results and
             // transient cancellation/content-modified errors are final for
@@ -640,7 +823,7 @@ impl Server {
                 cursor,
                 text: hover,
             }),
-            RequestKind::Completion => unreachable!("completion responses handled above"),
+            _ => unreachable!("typing responses handled above"),
         }
         events
     }
@@ -678,6 +861,7 @@ impl Server {
                 // Servers can opt out of changes. Keep the local snapshot for
                 // request coordinates and stale-response checks without
                 // inventing a server version or sending an unwanted change.
+                previous.diagnostics.clear();
                 previous.revision = revision;
                 previous.text = new_text;
                 self.cancel_requests(|request| {
@@ -717,6 +901,7 @@ impl Server {
         self.documents.insert(
             path,
             Synced {
+                diagnostics: Vec::new(),
                 revision,
                 version,
                 text: new_text,
@@ -768,6 +953,8 @@ impl Server {
             let method = match request.kind {
                 RequestKind::Definition => "textDocument/definition",
                 RequestKind::Hover => "textDocument/hover",
+                RequestKind::Signature => "textDocument/signatureHelp",
+                RequestKind::Resolve(_) => unreachable!("resolve is sent directly"),
                 RequestKind::Completion => "textDocument/completion",
             };
             let mut payload = json!({
@@ -800,15 +987,85 @@ impl Server {
 
 #[derive(Default)]
 pub struct Manager {
+    paths: HashMap<PathBuf, PathBuf>,
+    saves: HashMap<PathBuf, u64>,
     servers: HashMap<ServerKey, Server>,
     failed: HashSet<ServerKey>,
 }
 
 impl Manager {
+    pub fn diagnostics(&self, doc: &crate::Document) -> &[Diagnostic] {
+        let Some(path) = doc.path.as_ref() else {
+            return &[];
+        };
+        let key = self.paths.get(path).unwrap_or(path);
+        self.servers
+            .values()
+            .find_map(|server| server.documents.get(key))
+            .filter(|synced| synced.revision == doc.revision)
+            .map_or(&[], |synced| &synced.diagnostics)
+    }
+
+    pub fn saved(&mut self, path: &Path, revision: u64) {
+        self.saves.insert(absolute(path), revision);
+    }
+
+    // Resolve only the highlighted suggestion. This is a read-only request:
+    // accepting a completion always uses the original, version-checked edits.
+    pub fn resolve(&mut self, context: &crate::CompletionContext, index: usize, item: &Value) {
+        for server in self.servers.values_mut() {
+            if !server.resolve_supported
+                || !server
+                    .documents
+                    .get(&context.origin)
+                    .is_some_and(|doc| doc.revision == context.revision)
+            {
+                continue;
+            }
+            server.cancel_requests(|r| matches!(r.kind, RequestKind::Resolve(_)));
+            if server.waiting.len() >= MAX_PENDING_REQUESTS {
+                return;
+            }
+            server.next_id += 1;
+            let id = server.next_id;
+            let payload = json!({
+                "jsonrpc":"2.0", "id":id,
+                "method":"completionItem/resolve", "params":item
+            });
+            if server.send(payload).is_ok() {
+                server.waiting.insert(
+                    id,
+                    Requested {
+                        origin: context.origin.clone(),
+                        revision: context.revision,
+                        kind: RequestKind::Resolve(index),
+                        row: context.cursor.0,
+                        character: context.cursor.1,
+                        attempts: 1,
+                        retry_after: None,
+                        sent_at: Some(Instant::now()),
+                    },
+                );
+            }
+            return;
+        }
+    }
+
+    pub fn cancel_signature(&mut self) {
+        for server in self.servers.values_mut() {
+            server.cancel_requests(|r| r.kind == RequestKind::Signature);
+        }
+    }
+
     /// Dismiss completion without disturbing navigation/hover operations.
     pub fn cancel_completion(&mut self) {
         for server in self.servers.values_mut() {
-            server.cancel_requests(|request| request.kind == RequestKind::Completion);
+            server.cancel_requests(|request| {
+                matches!(
+                    request.kind,
+                    RequestKind::Completion | RequestKind::Resolve(_)
+                )
+            });
         }
     }
 
@@ -816,7 +1073,12 @@ impl Manager {
     /// changes cancel that work without restarting servers or closing documents.
     pub fn cancel_navigation(&mut self) {
         for server in self.servers.values_mut() {
-            server.cancel_requests(|request| request.kind != RequestKind::Completion);
+            server.cancel_requests(|request| {
+                matches!(
+                    request.kind,
+                    RequestKind::Definition | RequestKind::Hover | RequestKind::Signature
+                )
+            });
         }
     }
 
@@ -875,7 +1137,9 @@ impl Manager {
         text: impl FnOnce() -> String,
     ) -> io::Result<()> {
         let key = ServerKey::for_config(config);
+        let original = path;
         let path = absolute(path);
+        self.paths.insert(original.to_owned(), path.clone());
         // A live configuration can move a path to another language/workspace
         // while its previous server still serves other buffers. Close only the
         // reassigned document and cancel its stale responses there.
@@ -902,6 +1166,9 @@ impl Manager {
         let Some(server) = self.ensure(config)? else {
             return Ok(false);
         };
+        if kind == RequestKind::Signature && server.ready && !server.signature_supported {
+            return Ok(false);
+        }
         if kind == RequestKind::Completion && server.ready && !server.completion_supported {
             return Ok(false);
         }
@@ -972,6 +1239,32 @@ impl Manager {
     }
 
     pub fn flush(&mut self, present: &HashSet<PathBuf>) {
+        self.paths.retain(|_, path| present.contains(path));
+        self.saves.retain(|path, revision| {
+            if !present.contains(path) {
+                return false;
+            }
+            for server in self.servers.values() {
+                let Some(doc) = server.documents.get(path) else {
+                    continue;
+                };
+                let Some(include) = server.save_text else {
+                    return false;
+                };
+                if doc.revision != *revision {
+                    return doc.revision < *revision;
+                }
+                let Ok(uri) = uri(path) else { return false };
+                let mut params = json!({"textDocument":{"uri":uri}});
+                if include {
+                    params["text"] = json!(doc.text);
+                }
+                return server
+                    .send(json!({"jsonrpc":"2.0","method":"textDocument/didSave","params":params}))
+                    .is_err();
+            }
+            self.servers.values().any(|server| !server.ready)
+        });
         for server in self.servers.values_mut() {
             server.cancel_requests(|request| !present.contains(&request.origin));
             if server.ready {
@@ -1058,9 +1351,13 @@ mod tests {
                 reader,
                 ready: true,
                 started_at: Instant::now(),
+                initialized_at: None,
                 initialization_failed: false,
                 sync_kind: 2,
+                save_text: None,
                 completion_supported: true,
+                resolve_supported: false,
+                signature_supported: false,
                 encoding: Encoding::Utf16,
                 documents: HashMap::new(),
                 deferred: Vec::new(),
@@ -1088,6 +1385,7 @@ mod tests {
         server.documents.insert(
             request.origin.clone(),
             Synced {
+                diagnostics: Vec::new(),
                 revision: request.revision,
                 version: 1,
                 text: "fn example() {}".into(),
@@ -1140,7 +1438,7 @@ mod tests {
     }
 
     #[test]
-    fn completion_responses_preserve_context_and_empty_results_do_not_retry() {
+    fn completion_after_startup_preserves_context_without_retrying_empty_results() {
         for result in [
             Value::Null,
             json!([]),
@@ -1739,6 +2037,141 @@ mod tests {
             "targetSelectionRange":{"start":{"line":5,"character":2}}});
         assert_eq!(parse_definition(&link, Encoding::Utf16).unwrap().row, 5);
         assert!(parse_definition(&Value::Null, Encoding::Utf16).is_none());
+    }
+
+    #[test]
+    fn published_diagnostics_are_versioned_navigable_and_cleared_on_edit() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (server, _rx) = test_server(32);
+        let (mut manager, config) = manager_with_server(server);
+        let file = PathBuf::from("diagnostic fixture.rs");
+        let mut doc = crate::Document::from_text("🙂bad\nnext");
+        doc.path = Some(file.clone());
+        manager.sync(&config, &file, 0, || doc.lsp_text()).unwrap();
+        let publish = |version: Value, items: Value| {
+            json!({"method":"textDocument/publishDiagnostics","params":{
+                "uri":uri(&file).unwrap(),"version":version,"diagnostics":items
+            }})
+        };
+        let items = json!([
+            {"message":"warning","severity":2,"range":{"start":{"line":1,"character":0}}},
+            {"message":"fault\u{1b}[2J","severity":1,"range":{"start":{"line":0,"character":2}}},
+            {"message":"offscreen","range":{"start":{"line":55,"character":0}}}
+        ]);
+        let server = manager.servers.values_mut().next().unwrap();
+        server.handle_message(publish(json!(1), items.clone()));
+        server.handle_message(publish(json!(0), json!([])));
+        assert_eq!(manager.diagnostics(&doc).len(), 2);
+        assert_eq!(manager.diagnostics(&doc)[0].col, 1);
+        assert!(!manager.diagnostics(&doc)[0].message.contains('\u{1b}'));
+        let mut e = crate::Editor::new(doc);
+        e.lsp = manager;
+        let mut out = Vec::new();
+        e.draw_at(&mut out, 100, 24).unwrap();
+        let frame = String::from_utf8(out).unwrap();
+        assert!(frame.contains("E1 W1") && frame.contains("1E "));
+        let keys = |e: &mut crate::Editor, text: &str| {
+            for c in text.chars() {
+                e.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), 22);
+            }
+        };
+        keys(&mut e, "]d");
+        assert_eq!((e.doc.row, e.doc.col), (0, 1));
+        keys(&mut e, "[d");
+        assert_eq!((e.doc.row, e.doc.col), (1, 0));
+        keys(&mut e, " ldfault");
+        assert_eq!(e.buffer_picker_view().unwrap().matches.len(), 1);
+        e.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), 22);
+        assert_eq!((e.doc.row, e.doc.col), (0, 1));
+        e.lsp
+            .servers
+            .values_mut()
+            .next()
+            .unwrap()
+            .handle_message(publish(Value::Null, json!([])));
+        assert!(e.lsp.diagnostics(&e.doc).is_empty());
+        e.lsp
+            .servers
+            .values_mut()
+            .next()
+            .unwrap()
+            .handle_message(publish(Value::Null, items));
+        assert_eq!(e.lsp.diagnostics(&e.doc).len(), 2);
+        e.doc.insert('x');
+        assert!(e.lsp.diagnostics(&e.doc).is_empty());
+        e.lsp.sync(&config, &file, 1, || e.doc.lsp_text()).unwrap();
+        assert!(e.lsp.diagnostics(&e.doc).is_empty());
+    }
+
+    #[test]
+    fn did_save_follows_change_once_and_respects_include_text() {
+        let (mut server, rx) = test_server(10);
+        server.save_text = Some(true);
+        let (mut manager, config) = manager_with_server(server);
+        let file = absolute(Path::new("save.rs"));
+        let present = HashSet::from([file.clone()]);
+        manager.sync(&config, &file, 0, || "a".into()).unwrap();
+        manager.saved(&file, 1);
+        manager.sync(&config, &file, 1, || "b".into()).unwrap();
+        manager.flush(&present);
+        manager.flush(&present);
+        let messages: Vec<_> = rx.try_iter().collect();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[1]["method"], "textDocument/didChange");
+        assert_eq!(messages[2]["method"], "textDocument/didSave");
+        assert_eq!(messages[2]["params"]["text"], "b");
+    }
+
+    #[test]
+    #[ignore = "requires rust-analyzer and rust-src"]
+    fn actual_rust_analyzer_publishes_syntax_diagnostic_and_edit_invalidates_it() {
+        let root =
+            std::env::temp_dir().join(format!("remacs-ra-diagnostics-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname='diagnostic-smoke'\nversion='0.1.0'\nedition='2021'\n",
+        )
+        .unwrap();
+        let source = root.join("src/lib.rs");
+        std::fs::write(&source, "pub fn example() {}\n").unwrap();
+        let config = ServerConfig {
+            language: "rust".into(),
+            command: vec!["rust-analyzer".into()],
+            root: root.canonicalize().unwrap(),
+        };
+        let mut manager = Manager::default();
+        let mut doc = crate::Document::open(source.clone()).unwrap();
+        doc.col = 18;
+        doc.insert_text("let x = ;");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let present = HashSet::from([absolute(&source)]);
+        let mut found = false;
+        while Instant::now() < deadline {
+            manager.poll();
+            manager
+                .sync(&config, &source, doc.revision, || doc.lsp_text())
+                .unwrap();
+            manager.flush(&present);
+            if manager
+                .diagnostics(&doc)
+                .iter()
+                .any(|d| d.level == 'E' && d.row == 0)
+            {
+                found = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(75));
+        }
+        doc.col = 26;
+        doc.insert('1');
+        manager
+            .sync(&config, &source, doc.revision, || doc.lsp_text())
+            .unwrap();
+        assert!(manager.diagnostics(&doc).is_empty());
+        drop(manager);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(found, "rust-analyzer did not publish a syntax error");
     }
 
     #[test]

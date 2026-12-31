@@ -2,6 +2,7 @@
 //! mutations and revision-based events. No Lua callback retains an Editor borrow.
 use super::*;
 use mlua::{Table, Value};
+use windows::Axis::{Columns, Rows};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct BufferObservation {
@@ -220,6 +221,7 @@ impl Editor {
         self.lsp_document_versions = None;
         self.lsp_present.clear();
         self.hover_popup = None;
+        self.dismiss_help();
         self.dismiss_completion();
     }
 
@@ -262,9 +264,9 @@ impl Editor {
             "window" => {
                 let op: String = action.get("op")?;
                 match op.as_str() {
-                    "split" => {
+                    "split" | "hsplit" => {
                         let path: Option<String> = action.get("path")?;
-                        if self.window_split() {
+                        if self.split_axis(if op == "hsplit" { Rows } else { Columns }) {
                             if let Some(path) = path {
                                 self.open(path);
                             }
@@ -400,20 +402,19 @@ impl Editor {
             .unwrap_or(10)
             .max(1);
         match name {
-            "save" => match args
-                .get::<Option<String>>("path")?
-                .filter(|path| !path.is_empty())
-            {
-                Some(path) => self.set_path_and_save(PathBuf::from(path)),
-                None => self.save(),
-            },
+            "save" => {
+                let path = args
+                    .get::<Option<String>>("path")?
+                    .filter(|path| !path.is_empty())
+                    .map(PathBuf::from);
+                self.save(path, args.get::<Option<bool>>("force")?.unwrap_or(false));
+            }
             "save_all" => self.save_all(),
             "quit" => self.quit(),
             "quit_force" => self.running = false,
             "write_quit" => {
                 if self.doc.path.is_some() {
-                    self.save();
-                    if !self.doc.dirty {
+                    if self.save(None, false) {
                         self.quit();
                     }
                 } else {
@@ -423,6 +424,15 @@ impl Editor {
             "open" => self.open(args.get("path")?),
             "open_prompt" => self.prompt = Some(Prompt::Open(String::new())),
             "command_prompt" => self.prompt = Some(Prompt::Command(String::new())),
+            "diagnostics" | "diagnostic_next" | "diagnostic_previous" | "diagnostic_line" => {
+                self.diagnostic_action(name)
+            }
+            "search_forward" | "search_backward" => {
+                self.start_search(name == "search_backward", count)
+            }
+            "search_next" | "search_previous" => {
+                self.repeat_search(name == "search_previous", count)
+            }
             "buffer_picker" => {
                 if self.buffer_picker.is_some() {
                     self.buffer_picker = None;
@@ -436,9 +446,14 @@ impl Editor {
             "buffer_close" => {
                 self.close_buffer(args.get::<Option<bool>>("force")?.unwrap_or(false))
             }
-            "window_split" => {
+            "window_split" | "window_hsplit" => {
                 let path: Option<String> = args.get("path")?;
-                if self.window_split() {
+                let opened = if name == "window_hsplit" {
+                    self.split_axis(Rows)
+                } else {
+                    self.window_split()
+                };
+                if opened {
                     if let Some(path) = path {
                         self.open(path);
                     }
@@ -446,8 +461,21 @@ impl Editor {
             }
             "window_next" => self.window_cycle(true),
             "window_previous" => self.window_cycle(false),
-            "window_left" => self.window_direction(false),
-            "window_right" => self.window_direction(true),
+            "window_left" => self.window_direction(Columns, false),
+            "window_right" => self.window_direction(Columns, true),
+            "window_up" => self.window_direction(Rows, false),
+            "window_down" => self.window_direction(Rows, true),
+            "window_taller" | "window_shorter" => {
+                let delta = explicit.unwrap_or(2).min(isize::MAX as usize) as isize;
+                self.resize_axis(
+                    Rows,
+                    if name == "window_taller" {
+                        delta
+                    } else {
+                        -delta
+                    },
+                );
+            }
             "window_close" => {
                 self.window_close();
             }
@@ -461,6 +489,9 @@ impl Editor {
             "window_equalize" => self.window_equalize(),
             "tree.toggle" | "tree_toggle" => self.toggle_tree(),
             "terminal" | "terminal.toggle" => self.toggle_terminal(&args.get::<String>("kind")?),
+            "signature" => {
+                self.signature_action(&args.get::<Option<String>>("args")?.unwrap_or_default())
+            }
             "lsp" => self.lsp_action(&args.get::<String>("action")?),
             "lsp.definition" => self.lsp_action("definition"),
             "lsp.hover" => self.lsp_action("hover"),
@@ -607,6 +638,7 @@ impl Editor {
             "change_back" => self.jump_to_change(true),
             "change_forward" => self.jump_to_change(false),
             "normal_mode" => {
+                self.search_highlight = false;
                 match self.mode {
                     Mode::Insert => self.leave_insert(),
                     Mode::Visual => self.leave_visual(),
