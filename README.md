@@ -125,6 +125,7 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Git plugin manager | **`:plugins`** |
 | Select characters / whole lines | **`v` / `V`** (Shift+V), then move the cursor. **`Esc`** cancels |
 | Move selected lines down / up | **`J` / `K`** in either Visual mode, optionally preceded by a count |
+| Markdown in the browser | **`SPC m b`** or **`:md browser`** |
 | Live Markdown preview | **F5**, **`SPC m p`** or **`:md`** |
 | Yank / delete / change / paste over selection | **`y` / `d` / `c` / `p`** in either Visual mode |
 | Delete character / line | **`x` / `dd`** |
@@ -256,8 +257,29 @@ priority for the Alt shortcuts.
 
 Remacs renders headings, emphasis, links, lists, task boxes, block quotes,
 code blocks and tables directly in the terminal. Images appear as alternative
-text and a destination. HTML stays literal. Previewing requires no browser,
-temporary file, HTTP server or network requests.
+text and a destination. HTML stays literal. The terminal preview runs entirely
+in memory. Heading levels use distinct rules, colors and emphasis within the
+terminal's fixed-size cells. Tables respect column alignment and wrap long
+values inside cells. In very narrow panes each value gets its column label.
+
+### Browser preview
+
+Use **`<leader> m b`** or **`:md browser`** to open the current buffer in your
+default browser. This view has six heading sizes, light and dark themes, and
+scrollable tables. Clear **Follow cursor** to read elsewhere while editing.
+The browser and terminal previews can run together.
+
+Only one buffer is served at a time, including unsaved edits. Switching buffers
+leaves the preview pinned to its original document. Toggle it again there,
+close that buffer or use **`:md stop`** from any buffer to stop serving.
+Closing just the tab leaves the preview service running until stopped. The
+last rendered page can remain visible in an open tab after disconnecting.
+
+The browser option starts a read-only server on `127.0.0.1` with a random
+per-session URL. Anyone with local access and that URL can read the preview.
+Remacs writes no preview files and loads no external assets. Source HTML
+is escaped, links are inert and images use their alt text. Opening the tab
+uses `open` on macOS and `xdg-open` on Linux.
 
 ## Search the current buffer
 

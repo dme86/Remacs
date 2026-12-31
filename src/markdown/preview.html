@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markdown · Remacs</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: #fcfcfa; --ink: #24292c; --soft: #5b686d; --line: #dce1df;
+  --accent: #006f68; --wash: #eff4f2; --stripe: #f6f8f7;
+  font: 17px/1.7 system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #171a1f; --ink: #e4e9ef; --soft: #a0adb9; --line: #354049;
+    --accent: #78d7c6; --wash: #242d34; --stripe: #1d2229;
+  }
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--paper); color: var(--ink) }
+header { position: sticky; top: 0; z-index: 1; background: var(--paper); border-bottom: 1px solid var(--line) }
+nav, main { width: min(91%, 52rem); margin: auto }
+nav { display: flex; align-items: center; gap: 1em; height: 3.6rem; color: var(--soft); font-size: .79rem }
+nav strong { color: var(--ink); letter-spacing: -.02em; font-size: .97rem }
+output { margin-right: auto; font-variant-numeric: tabular-nums }
+output::before { content: '●'; margin-right: .4em; color: var(--accent) }
+output.off::before { color: var(--soft) }
+label { white-space: nowrap; cursor: pointer }
+input { accent-color: var(--accent); vertical-align: middle }
+main { margin-block: 3rem 35vh; overflow-wrap: anywhere }
+h1,h2,h3,h4,h5,h6 { line-height: 1.22; text-wrap: balance; margin: 1.7em 0 .58em; letter-spacing: -.025em }
+h1 { font-size: clamp(2.2rem, 5vw, 2.85rem); font-weight: 780; letter-spacing: -.045em }
+h2 { font-size: 1.85rem; border-bottom: 1px solid var(--line); padding-bottom: .35em }
+h3 { font-size: 1.5rem }
+h4 { font-size: 1.24rem }
+h5 { font-size: 1.08rem; color: var(--accent) }
+h6 { font-size: .92rem; color: var(--soft); letter-spacing: .035em }
+main > :first-child { margin-top: 0 }
+p, ul, ol { margin: .75em 0 1.1em }
+li > ul, li > ol { margin: 0 }
+li::marker, .link { color: var(--accent) }
+li:has(> input[type=checkbox]) { list-style: none }
+.link { text-decoration: underline; text-underline-offset: .15em }
+.image { color: var(--soft); font-style: italic }
+code { font: .9em/1.55 ui-monospace, monospace; background: var(--wash); border-radius: .3em; padding: .12em .32em }
+pre { background: var(--wash); border-radius: .6em; padding: 1.1em 1.35em; overflow: auto }
+pre code { padding: 0 }
+blockquote { border-left: .22em solid var(--accent); margin: 1em 0; padding: 0 1.2em; color: var(--soft) }
+hr { margin: 2rem auto; border: 0; border-top: 1px solid var(--line) }
+.grid { overflow: auto; border: 1px solid var(--line); border-radius: .6rem; margin-block: 1.5em }
+table { width: 100%; border-collapse: collapse; font-size: .92rem; font-variant-numeric: tabular-nums; line-height: 1.5 }
+th, td { padding: .72em 1em; text-align: left; vertical-align: top; min-width: 6em; overflow-wrap: break-word }
+th { background: var(--wash); font-weight: 650 }
+td { border-top: 1px solid var(--line) }
+th + th, td + td { border-left: 1px solid var(--line) }
+tr:nth-child(even) { background: var(--stripe) }
+tbody tr:hover { background: var(--wash) }
+@media print { header {display:none} main {width:100%;margin:0} tr, pre {break-inside:avoid} }
+</style>
+<header><nav><strong>Remacs</strong><output>Connecting</output>
+<label><input type="checkbox" checked> Follow cursor</label></nav></header>
+<main></main>
+<script nonce="__NONCE__">
+const main = document.querySelector('main'), follow = document.querySelector('input'), statusLine = document.querySelector('output');
+let failures = 0, revision = -1, row = -1, rows = [], blocks = [];
+function focusLine() {
+  let index = 0;
+  while (index + 1 < rows.length && rows[index + 1] <= row) index++;
+  const target = blocks[index];
+  if (!target || !follow.checked) return;
+  const rect = target.getBoundingClientRect();
+  if (rect.top < 74 || rect.top > innerHeight - 80) {
+    window.scrollBy(0, rect.top - innerHeight * .35);
+  }
+}
+follow.onchange = focusLine;
+async function sync() {
+  try {
+    const response = await fetch('view?rev=' + revision, {cache:'no-store'});
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (data.html !== undefined) {
+      const positions = Array.from(main.querySelectorAll('.grid, pre'), e => e.scrollLeft);
+      main.innerHTML = data.html;
+      for (const table of main.querySelectorAll('table')) {
+        const grid = document.createElement('div');
+        grid.className = 'grid';
+        table.replaceWith(grid);
+        grid.append(table);
+      }
+      main.querySelectorAll('.grid, pre').forEach((e,i) => e.scrollLeft = positions[i] || 0);
+      blocks = main.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,pre,tr');
+      rows = data.rows;
+      revision = data.revision;
+      document.title = (main.querySelector('h1')?.textContent || 'Markdown') + ' · Remacs';
+    }
+    if (failures || row !== data.row || data.html !== undefined) {
+      failures = 0;
+      statusLine.className = '';
+      row = data.row;
+      statusLine.textContent = 'Live · Line ' + (row + 1);
+      focusLine();
+    }
+    setTimeout(sync, document.hidden ? 1600 : 280);
+  } catch {
+    statusLine.className = 'off';
+    if (++failures <= 3) {
+      statusLine.textContent = 'Reconnecting';
+      setTimeout(sync, failures * 500);
+    } else {
+      statusLine.textContent = 'Disconnected';
+    }
+  }
+}
+sync();
+</script>
+</html>

@@ -1,12 +1,14 @@
 //! Convert CommonMark events to cell-bounded, source-mapped terminal rows.
 use super::*;
+mod table;
 use crossterm::style::{Attribute, ContentStyle, Stylize};
-use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Parser, Tag, TagEnd};
 
 #[derive(Default)]
 pub(super) struct Line {
     pub source: usize,
     pub width: usize,
+    pub decoration: bool,
     runs: Vec<(ContentStyle, String)>,
 }
 
@@ -17,6 +19,14 @@ impl Line {
         }
         self.runs.last_mut().unwrap().1.push(ch);
         self.width += cells;
+    }
+
+    fn append(&mut self, style: ContentStyle, text: &str) {
+        if self.runs.last().is_none_or(|run| run.0 != style) {
+            self.runs.push((style, String::new()));
+        }
+        self.runs.last_mut().unwrap().1.push_str(text);
+        self.width += text.width();
     }
 
     pub fn paint(&self, out: &mut Vec<u8>) -> io::Result<()> {
@@ -112,39 +122,45 @@ impl Writer {
         }
     }
 
-    fn table(&mut self, rows: &[(usize, Vec<String>)]) {
-        let mut widths = Vec::new();
-        for (_, cells) in rows {
-            widths.resize(widths.len().max(cells.len()), 0);
-            for (width, cell) in widths.iter_mut().zip(cells) {
-                *width = (*width).max(cell.width());
-            }
-        }
-        // If a table won't fit, flow its cells onto more lines without
-        // truncating their contents or padding to an unbounded column size.
-        let fits = widths.iter().sum::<usize>() + widths.len().saturating_sub(1) * 3 <= self.width;
-        for (i, (source, cells)) in rows.iter().enumerate() {
-            let style = if i == 0 {
-                ContentStyle::new().bold().cyan()
-            } else {
-                ContentStyle::new()
-            };
-            for (j, cell) in cells.iter().enumerate() {
-                if j > 0 {
-                    self.write(*source, ContentStyle::new().dark_grey(), " │ ");
-                }
-                self.write(*source, style, cell);
-                if fits && j + 1 < cells.len() {
-                    self.write(*source, style, &" ".repeat(widths[j] - cell.width()));
-                }
-            }
-            self.finish();
+    fn prefix_width(&self) -> usize {
+        (self.quote.min(self.width / 4) * 2 + self.indent).min(self.width / 2)
+    }
+
+    fn rule(&mut self, row: usize, ch: char, length: usize, style: ContentStyle) {
+        self.begin(row);
+        self.line.decoration = true;
+        self.line.append(
+            style,
+            &ch.to_string()
+                .repeat(length.min(self.width - self.line.width)),
+        );
+        self.finish();
+    }
+
+    fn finish_heading(&mut self, level: u8, start: usize) {
+        self.finish();
+        let Some(last) = self
+            .lines
+            .last()
+            .filter(|l| l.source >= start && !l.decoration)
+        else {
+            return;
+        };
+        let row = last.source;
+        match level {
+            1 => self.rule(row, '━', self.width, ContentStyle::new().dark_cyan()),
+            2 => self.rule(
+                row,
+                '─',
+                last.width.saturating_sub(self.prefix_width()).max(4),
+                ContentStyle::new().dark_grey(),
+            ),
+            _ => {}
         }
     }
 }
 
 pub(super) fn parse(text: &str, width: usize) -> Vec<Line> {
-    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let breaks: Vec<_> = text.match_indices('\n').map(|(i, _)| i).collect();
     let mut out = Writer {
         width,
@@ -154,22 +170,27 @@ pub(super) fn parse(text: &str, width: usize) -> Vec<Line> {
     let mut styles = Vec::new();
     let mut lists = Vec::new();
     let mut links = Vec::new();
-    let mut table: Vec<(usize, Vec<String>)> = Vec::new();
+    let mut table = table::Table::default();
     let mut in_table = false;
-    for (event, span) in Parser::new_ext(text, opts).into_offset_iter() {
+    for (event, span) in Parser::new_ext(text, options()).into_offset_iter() {
         let row = breaks.partition_point(|offset| *offset < span.start);
         if in_table {
             match event {
-                Event::Start(Tag::TableHead | Tag::TableRow) => table.push((row, Vec::new())),
-                Event::Start(Tag::TableCell) => table.last_mut().unwrap().1.push(String::new()),
+                Event::Start(Tag::TableHead | Tag::TableRow) => table.rows.push((row, Vec::new())),
+                Event::Start(Tag::TableCell) => {
+                    table.rows.last_mut().unwrap().1.push(String::new())
+                }
                 Event::Text(s) | Event::Code(s) | Event::InlineHtml(s) => {
-                    if let Some(cell) = table.last_mut().and_then(|r| r.1.last_mut()) {
-                        cell.push_str(&s);
+                    if let Some(cell) = table.rows.last_mut().and_then(|r| r.1.last_mut()) {
+                        cell.extend(s.chars().map(|c| match c {
+                            '\n' | '\r' | '\t' => ' ',
+                            c if c.is_control() => '�',
+                            c => c,
+                        }));
                     }
                 }
                 Event::End(TagEnd::Table) => {
-                    out.table(&table);
-                    table.clear();
+                    std::mem::take(&mut table).paint(&mut out);
                     in_table = false;
                 }
                 _ => {}
@@ -178,7 +199,8 @@ pub(super) fn parse(text: &str, width: usize) -> Vec<Line> {
         }
         match event {
             Event::Start(tag) => {
-                if let Tag::Table(_) = tag {
+                if let Tag::Table(align) = tag {
+                    table.align = align;
                     out.finish();
                     in_table = true;
                     continue;
@@ -187,11 +209,17 @@ pub(super) fn parse(text: &str, width: usize) -> Vec<Line> {
                 match tag {
                     Tag::Heading { level, .. } => {
                         out.finish();
-                        style = style.bold().with(match level as u8 {
-                            1 => Color::Cyan,
-                            2 => Color::Magenta,
-                            _ => Color::Blue,
-                        });
+                        style = match level as u8 {
+                            1 => style.bold().cyan(),
+                            2 => style.bold().magenta(),
+                            3 => {
+                                out.write(row, style.dark_cyan(), "▌ ");
+                                style.bold()
+                            }
+                            4 => style.bold().italic(),
+                            5 => style.italic().cyan(),
+                            _ => style.italic().dark_grey(),
+                        };
                     }
                     Tag::BlockQuote(_) => {
                         out.finish();
@@ -252,7 +280,8 @@ pub(super) fn parse(text: &str, width: usize) -> Vec<Line> {
             Event::End(tag) => {
                 style = styles.pop().unwrap_or_default();
                 match tag {
-                    TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::HtmlBlock => out.finish(),
+                    TagEnd::Paragraph | TagEnd::HtmlBlock => out.finish(),
+                    TagEnd::Heading(level) => out.finish_heading(level as u8, row),
                     TagEnd::CodeBlock => {
                         out.finish();
                         out.code = false;
@@ -362,5 +391,66 @@ mod tests {
             assert_eq!(s.width(), line.width);
         }
         assert!(text(&lines).contains("alt"));
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    fn plain(line: &Line) -> String {
+        line.runs.iter().map(|(_, s)| s.as_str()).collect()
+    }
+    #[test]
+    fn alignments_and_wrapped_cells_keep_the_grid_intact() {
+        let md="| Name | State | Total |\n|:---|:---:|---:|\n| Zoë | yes | 2 |\n| 東京 | many more words | 125 |";
+        let lines = parse(md, 26);
+        let grid: Vec<_> = lines.iter().map(plain).collect();
+        assert_eq!(grid[0], "╭──────┬─────────┬───────╮");
+        assert_eq!(grid[2], "├──────┼─────────┼───────┤");
+        assert_eq!(grid[3], "│ Zoë  │   yes   │     2 │");
+        assert_eq!(grid[5], "│ 東京 │  many   │   125 │");
+        assert_eq!(grid[6], "│      │  more   │       │");
+        assert!(grid.iter().all(|line| line.width() == grid[0].width()));
+        assert!(lines
+            .windows(2)
+            .all(|pair| pair[0].source <= pair[1].source));
+    }
+    #[test]
+    fn narrow_tables_and_nested_grids_respect_the_pane() {
+        let md =
+            "> | Title | Count | Notes |\n> |----|---|---|\n> | Demo | 255 | 世界👩‍💻testlongword |";
+        for width in 17..64 {
+            let lines = parse(md, width);
+            let visible = lines.iter().map(plain).collect::<Vec<_>>().join("\n");
+            for word in ["Demo", "Count", "255", "Notes"] {
+                assert!(visible.contains(word), "{width}: {visible}");
+            }
+            assert!(
+                lines.iter().all(|line| line.width <= width),
+                "{width}: {visible}"
+            );
+            if width == 17 {
+                assert!(visible.contains("Count  255"));
+            }
+        }
+    }
+    #[test]
+    fn six_heading_levels_are_visually_distinct() {
+        let lines = parse(
+            "# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six",
+            32,
+        );
+        assert_eq!(plain(&lines[1]), "━".repeat(32));
+        assert_eq!(plain(&lines[3]), "────");
+        assert_eq!(plain(&lines[4]), "▌ Three");
+        let titles: Vec<_> = lines
+            .iter()
+            .filter(|l| !l.decoration)
+            .map(|l| l.runs.last().unwrap().0)
+            .collect();
+        assert_eq!(titles.len(), 6);
+        for (i, s) in titles.iter().enumerate() {
+            assert!(!titles[..i].contains(s));
+        }
     }
 }

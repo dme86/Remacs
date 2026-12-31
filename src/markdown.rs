@@ -1,13 +1,20 @@
-//! A read-only view of the focused buffer. It never creates a window, opens
-//! a URL, writes a temporary file or changes the document's undo history.
+//! The terminal preview stays inside the focused pane. A separate, opt-in
+//! browser preview is pinned to one buffer, even while focus moves elsewhere.
 use super::*;
 use windows::PaneRect;
 
+mod browser;
 mod render;
+
+fn options() -> pulldown_cmark::Options {
+    use pulldown_cmark::Options;
+    Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
+}
 
 #[derive(Default)]
 pub(super) struct Preview {
     enabled: HashSet<u64>,
+    browser: Option<browser::Browser>,
     // Keep only the most recent rendering, even with many open buffers.
     key: Option<(u64, u64, usize)>,
     lines: Vec<render::Line>,
@@ -17,6 +24,13 @@ pub(super) struct Preview {
 
 impl Preview {
     pub(super) fn close(&mut self, id: u64) {
+        if self.browser.as_ref().is_some_and(|b| b.id == id) {
+            self.browser = None;
+        }
+        self.hide_terminal(id);
+    }
+
+    fn hide_terminal(&mut self, id: u64) {
         self.enabled.remove(&id);
         if self.key.is_some_and(|key| key.0 == id) {
             self.key = None;
@@ -32,8 +46,15 @@ impl Preview {
             self.lines = render::parse(&doc.lsp_text(), width);
             self.key = Some(key);
         }
-        let first = self.lines.partition_point(|line| line.source < doc.row);
-        let end = self.lines.partition_point(|line| line.source <= doc.row);
+        let mut first = self.lines.partition_point(|line| line.source < doc.row);
+        let mut end = self.lines.partition_point(|line| line.source <= doc.row);
+        // The cursor belongs on text, never on a table border or heading rule.
+        while first < end && self.lines[first].decoration {
+            first += 1;
+        }
+        while end > first && self.lines[end - 1].decoration {
+            end -= 1;
+        }
         // Long paragraphs can occupy more than a page. Follow the cursor
         // through their wrapped rows even when the source line doesn't change.
         let focus = if first < end {
@@ -51,6 +72,33 @@ impl Preview {
 }
 
 impl Editor {
+    pub(super) fn sync_markdown_browser(&self) {
+        if let Some(browser) = &self.markdown.browser {
+            if let Some(slot) = self.buffer_ids.iter().position(|&id| id == browser.id) {
+                browser.update(self.slot_doc(slot));
+            }
+        }
+    }
+
+    fn toggle_browser(&mut self) {
+        let id = self.buffer_ids[self.active_slot];
+        if self.markdown.browser.as_ref().is_some_and(|b| b.id == id) {
+            self.markdown.browser = None;
+            self.message = "Browser preview stopped".into();
+            return;
+        }
+        match browser::Browser::start(id, &self.doc).and_then(|b| {
+            b.launch()?;
+            Ok(b)
+        }) {
+            Ok(browser) => {
+                self.markdown.browser = Some(browser);
+                self.message = "Live browser preview · :md browser to stop".into();
+            }
+            Err(error) => self.message = format!("Cannot open browser preview · {error}"),
+        }
+    }
+
     pub(super) fn markdown_enabled(&self) -> bool {
         self.markdown
             .enabled
@@ -59,6 +107,12 @@ impl Editor {
 
     pub(super) fn markdown_action(&mut self, args: &str) {
         let enabled = match args {
+            "browser" => return self.toggle_browser(),
+            "stop" => {
+                self.markdown.browser = None;
+                self.message = "Browser preview stopped".into();
+                return;
+            }
             "on" => true,
             "off" => false,
             "" | "toggle" => !self.markdown_enabled(),
@@ -73,7 +127,7 @@ impl Editor {
                 return;
             }
             _ => {
-                self.message = "Use :md on, off, toggle, up or down".into();
+                self.message = "Use :md on, off, toggle, up, down, browser or stop".into();
                 return;
             }
         };
@@ -87,13 +141,17 @@ impl Editor {
                 .and_then(|mut pane| self.preview_rect(&mut pane))
                 .is_some()
             {
-                "Live Markdown · Alt+↑/↓ Scroll · F5 Close"
+                "Live Markdown · Alt+↑/↓ Scroll · :md browser · F5 Close"
             } else {
                 "Markdown preview enabled · Enlarge this pane to see it"
             }
             .into();
         } else {
-            self.markdown.close(id);
+            if args == "off" {
+                self.markdown.close(id);
+            } else {
+                self.markdown.hide_terminal(id);
+            }
             self.message = "Markdown preview off".into();
         }
     }

@@ -140,6 +140,10 @@ for _, name in ipairs({ "markdown", "md", "MarkdownPreview" }) do
   end)
 end
 bind("normal", "<leader> m p", "markdown")
+remacs.commands.add("markdown_browser", function()
+  remacs.core("markdown", { args = "browser" })
+end)
+bind("normal", "<leader> m b", "markdown_browser")
 for _, mode in ipairs({ "normal", "visual", "insert" }) do
   bind(mode, "f5", "markdown")
   for _, dir in ipairs({ "up", "down" }) do

@@ -237,6 +237,7 @@ impl Editor {
                 "Show live Markdown preview"
             },
         );
+        add("markdown_browser", "Toggle Markdown preview in browser");
         add("buffer_picker", "Search open buffers");
         add(
             "bufferline",

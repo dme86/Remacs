@@ -2853,6 +2853,7 @@ impl Editor {
     // movement repaints only changed gutter/active rows and the status line,
     // without clearing the screen.
     fn draw_at(&mut self, output: &mut impl Write, cols: u16, rows: u16) -> io::Result<()> {
+        self.sync_markdown_browser();
         let syntax_invalid = self.syntax.refresh(&mut self.doc);
         if cols == 0 || rows == 0 {
             self.dismiss_completion();
