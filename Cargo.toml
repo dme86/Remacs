@@ -49,6 +49,9 @@ vt100 = "0.18"
 # Canonical file:// URI handling for LSP workspaces and non-ASCII file paths
 url = "2.5"
 
+# Terminal Markdown preview uses the parser without the HTML renderer.
+pulldown-cmark = { version = "0.13", default-features = false }
+
 # Avoid keeping incremental object graphs for each checkout and test binary.
 [profile.dev]
 incremental = false

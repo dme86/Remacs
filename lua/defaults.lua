@@ -36,6 +36,7 @@ for _, name in ipairs({
   "word_forward", "word_backward", "first_line", "last_line",
   "delete_char", "delete_line", "yank_line", "clipboard", "version", "paste", "paste_before",
   "visual_mode", "visual_line_mode", "visual_swap_ends", "visual_change",
+  "visual_move_down", "visual_move_up",
   "visual_yank", "visual_delete", "scroll_down_half", "scroll_up_half",
   "scroll_down_page", "scroll_up_page", "jump_back", "jump_forward",
   "change_back", "change_forward", "cancel", "normal_mode", "jumps", "changes",
@@ -133,6 +134,19 @@ for keys, name in pairs({
   ["x"] = "delete_char", ["p"] = "paste", ["P"] = "paste_before", [":"] = "command_prompt",
 }) do bind("normal", keys, name) end
 
+for _, name in ipairs({ "markdown", "md", "MarkdownPreview" }) do
+  remacs.commands.add(name, function(args)
+    remacs.core("markdown", { args = args })
+  end)
+end
+bind("normal", "<leader> m p", "markdown")
+for _, mode in ipairs({ "normal", "visual", "insert" }) do
+  bind(mode, "f5", "markdown")
+  for _, dir in ipairs({ "up", "down" }) do
+    bind(mode, "alt-" .. dir, function() remacs.core("markdown", { args = dir }) end)
+  end
+end
+
 command("help", "context_help")
 bind("normal", "f1", "help")
 bind("normal", "<leader> ?", "help")
@@ -200,6 +214,8 @@ for _, mode in ipairs({ "normal", "visual" }) do
   }) do bind(mode, keys, name) end
 end
 
+bind("visual", "J", "visual_move_down")
+bind("visual", "K", "visual_move_up")
 bind("visual", "o", "visual_swap_ends")
 bind("visual", "c", "visual_change")
 bind("visual", "p", "paste")

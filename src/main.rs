@@ -15,6 +15,7 @@ mod jumps;
 mod lsp;
 mod lsp_plugin;
 mod lua_runtime;
+mod markdown;
 mod mason;
 mod mason_plugin;
 mod plugin_manager;
@@ -198,6 +199,7 @@ impl Register {
 
 #[derive(Default)]
 struct ScreenCache {
+    preview: Vec<Vec<u8>>,
     bufferline: Option<String>,
     size: Option<(u16, u16)>,
     origin: Option<(usize, usize)>,
@@ -307,6 +309,7 @@ fn path_identity(path: &Path) -> PathBuf {
 const WELCOME: &str = "NORMAL | F1 Context help | i Insert | Ctrl+P Buffers | :q Quit";
 
 struct Editor {
+    markdown: markdown::Preview,
     bufferline: bool,
     doc: Document,
     syntax: SyntaxEngine,
@@ -397,6 +400,7 @@ impl Editor {
             mason_picker: None,
             plugin_picker: None,
             hover_popup: None,
+            markdown: markdown::Preview::default(),
             bufferline: false,
             help: help::State::default(),
             completion_menu: None,
@@ -1690,6 +1694,7 @@ impl Editor {
         if self.slots.len() == 1 {
             let enabled = self.syntax.enabled();
             self.doc = Document::empty();
+            self.markdown.close(self.buffer_ids[0]);
             self.buffer_ids[0] = self.next_buffer_id;
             self.next_buffer_id += 1;
             self.syntax = SyntaxEngine::new(&self.doc);
@@ -1714,7 +1719,7 @@ impl Editor {
         let next = (closed + 1) % self.slots.len();
         let replacement = self.slots[next].take().expect("inactive buffer in slot");
         self.slots.remove(closed);
-        self.buffer_ids.remove(closed);
+        self.markdown.close(self.buffer_ids.remove(closed));
         // Adjust target index because removing an earlier slot shifts it.
         let adjusted_next = if next > closed { next - 1 } else { next };
         self.last_slot = None;
@@ -2077,7 +2082,51 @@ impl Editor {
         }
         self.mode = mode;
         self.update_visual_selection();
-        self.message = "y Copy | d Delete | c Change | p Paste | o Swap ends | Esc Cancel".into();
+        self.message =
+            "y Copy | d Delete | c Change | p Paste | J/K Move | o Swap ends | Esc Cancel".into();
+    }
+
+    fn move_visual_lines(&mut self, down: bool, count: usize) {
+        let Some(mut anchor) = self.visual_anchor.filter(|_| self.mode.is_visual()) else {
+            return;
+        };
+        // A final empty row represents the file's terminating newline.
+        let lines = &self.doc.lines;
+        let limit = lines.len() - usize::from(lines.last().is_some_and(Vec::is_empty));
+        let first = anchor.row.min(self.doc.row);
+        let end = (anchor.row.max(self.doc.row) + 1).min(limit);
+        if first >= end {
+            return;
+        }
+        let steps = count.min(if down { limit - end } else { first });
+        if steps == 0 {
+            self.message = if down {
+                "End of buffer"
+            } else {
+                "Start of buffer"
+            }
+            .into();
+            return;
+        }
+
+        self.remember();
+        let target = if down {
+            self.doc.lines[first..end + steps].rotate_left(end - first);
+            first + steps
+        } else {
+            self.doc.lines[first - steps..end].rotate_right(end - first);
+            first - steps
+        };
+        let moved = |row: usize| target + (row.min(end - 1) - first);
+        anchor.row = moved(anchor.row);
+        self.visual_anchor = Some(anchor);
+        self.doc.row = moved(self.doc.row);
+        self.doc.dirty = true;
+        self.doc.invalidate_syntax_from(first.min(target));
+        self.update_visual_selection();
+        let n = end - first;
+        let unit = if n == 1 { "line" } else { "lines" };
+        self.message = format!("Moved {n} {unit} · J/K Move again · Esc Finish");
     }
 
     fn swap_visual_ends(&mut self) {
@@ -2515,11 +2564,15 @@ impl Editor {
             self.doc.col,
             self.mode,
         );
-        let page_height = if self.windows.len() > 1 {
+        let page_height = if self.windows.len() > 1 || self.markdown_enabled() {
             self.current_layout()
                 .iter()
                 .find(|r| r.window == self.active_window)
-                .map_or(page_height, |r| r.height.saturating_sub(1).max(1))
+                .map_or(page_height, |r| {
+                    let mut source = *r;
+                    self.preview_rect(&mut source);
+                    source.height.saturating_sub(1).max(1)
+                })
         } else {
             page_height
         };
@@ -2820,10 +2873,11 @@ impl Editor {
         let sidebar_width =
             tree_sidebar_width(width, self.tree.as_ref().is_some_and(|tree| tree.visible));
         let layout = self.layout_at(width, sidebar_width, rows);
-        let active_rect = layout
+        let mut active_rect = *layout
             .iter()
             .find(|rect| rect.window == self.active_window)
             .expect("focused window is always visible");
+        let preview = self.preview_rect(&mut active_rect);
         let pane_x = active_rect.x;
         let pane_y = active_rect.y;
         let pane_height = active_rect.height.saturating_sub(1);
@@ -2833,11 +2887,12 @@ impl Editor {
         let text_width = pane_width.saturating_sub(gutter_width);
         let window_layout: Vec<_> = layout
             .iter()
+            .chain(preview.iter())
             // Focus and pane identity do not change the screen geometry.
             .map(|rect| (rect.x, rect.width, rect.y, rect.height))
             .collect();
         let layout_changed = self.screen.window_layout != window_layout;
-        let has_splits = self.windows.len() > 1;
+        let has_splits = self.windows.len() > 1 || preview.is_some();
         self.ensure_visible(text_width, pane_height);
         self.save_active_window();
 
@@ -2900,6 +2955,7 @@ impl Editor {
         // That restores the existing tree/editor content without clearing the
         // whole screen or affecting the incremental renderer's other rows.
         if let Some(old) = self.screen.finder.set_rect(finder_rect) {
+            self.screen.preview.clear();
             for y in old.y as usize..old.y as usize + old.height {
                 if let Some(line) = self.screen.lines.get_mut(y) {
                     *line = None;
@@ -2926,6 +2982,7 @@ impl Editor {
             .filter(|kind| self.terminals.contains_key(kind.as_str()))
             .and_then(|_| terminal_rect(cols, height));
         if let Some(old) = self.screen.terminal.set_rect(popup_rect) {
+            self.screen.preview.clear();
             // Repaint only the previously covered region when hiding.
             for y in old.y as usize..old.y as usize + old.height as usize {
                 if let Some(line) = self.screen.lines.get_mut(y) {
@@ -2996,7 +3053,7 @@ impl Editor {
         } else {
             None
         };
-        if let Some(old) = help_cache.prepare(book, *active_rect, screen_cursor, completion_rect) {
+        if let Some(old) = help_cache.prepare(book, active_rect, screen_cursor, completion_rect) {
             for y in old.y as usize..old.y as usize + old.height {
                 if let Some(line) = self.screen.lines.get_mut(y) {
                     *line = None;
@@ -3385,6 +3442,9 @@ impl Editor {
                     .invalidate_underpaint(pane_x, status_y, pane_width);
                 self.screen.status = Some(status);
             }
+        }
+        if let Some(rect) = preview {
+            self.paint_markdown(output, rect)?;
         }
         if show_buffers {
             self.paint_bufferline(output, width, rows - 1)?;
@@ -5503,6 +5563,125 @@ mod tests {
         for c in chars.chars() {
             press(editor, KeyCode::Char(c));
         }
+    }
+
+    #[test]
+    fn visual_move_counts_reselects_and_keeps_clipboard_and_crlf() {
+        let mut editor = Editor::new(Document::from_text("old\r\n  β\r\n\r\nc\r\nd\r\n"));
+        press_chars(&mut editor, "yyjVj2J");
+        assert_eq!(editor.doc.lsp_text(), "old\r\nc\r\nd\r\n  β\r\n\r\n");
+        assert_eq!(editor.mode, Mode::VisualLine);
+        assert_eq!(editor.selection.unwrap().start.row, 3);
+        assert_eq!(editor.doc.row, 4);
+        press_chars(&mut editor, "J");
+        assert_eq!(editor.undo.len(), 1);
+        press_chars(&mut editor, "K");
+        assert_eq!(editor.doc.lsp_text(), "old\r\nc\r\n  β\r\n\r\nd\r\n");
+        assert_eq!(editor.clipboard.read().unwrap(), "old\n");
+        press(&mut editor, KeyCode::Esc);
+        press_chars(&mut editor, "uu");
+        assert_eq!(editor.doc.lsp_text(), "old\r\n  β\r\n\r\nc\r\nd\r\n");
+        editor.redo();
+        assert_eq!(editor.doc.lsp_text(), "old\r\nc\r\nd\r\n  β\r\n\r\n");
+    }
+
+    #[test]
+    fn visual_move_preserves_reverse_character_selection_and_edges() {
+        let mut e = Editor::new(Document::from_text("aa\nbb\ncc\ndd"));
+        press_chars(&mut e, "VK");
+        assert!(!e.doc.dirty);
+        press(&mut e, KeyCode::Esc);
+        press_chars(&mut e, "jjlvk");
+        e.key(KeyEvent::new(KeyCode::Char('K'), KeyModifiers::SHIFT), 10);
+        assert_eq!(e.doc.lsp_text(), "bb\ncc\naa\ndd");
+        assert_eq!((e.doc.row, e.doc.col), (0, 1));
+        assert_eq!(e.mode, Mode::Visual);
+        assert_eq!(e.visual_anchor.unwrap(), Position { row: 1, col: 1 });
+        press_chars(&mut e, "99J");
+        assert_eq!(e.doc.lsp_text(), "aa\ndd\nbb\ncc");
+        assert_eq!((e.doc.row, e.doc.col), (2, 1));
+        assert_eq!(e.undo.len(), 2);
+    }
+
+    #[test]
+    fn visual_move_through_terminating_newline() {
+        let mut e = Editor::new(Document::from_text("aa\nbb\ncc\n"));
+        press_chars(&mut e, "jVGK");
+        assert_eq!(e.doc.lsp_text(), "bb\ncc\naa\n");
+        assert_eq!(e.selection.unwrap().end.row, 1);
+        press_chars(&mut e, "J");
+        assert_eq!(e.doc.lsp_text(), "aa\nbb\ncc\n");
+    }
+
+    #[test]
+    fn markdown_preview_tracks_typing_and_undo_without_creating_a_buffer() {
+        let mut e = Editor::new(Document::from_text("# Test\n\n**bold**"));
+        let mut terminal = vt100::Parser::new(18.try_into().unwrap(), 80.try_into().unwrap(), 0);
+        let mut frame = |e: &mut Editor| {
+            terminal.process(paint(e).as_bytes());
+            terminal.screen().contents()
+        };
+        e.command("leader ,");
+        press_chars(&mut e, ",mp");
+        let s = frame(&mut e);
+        assert!(s.contains("▎ Test"), "{s}");
+        assert!(s.contains("│ bold"));
+        assert!(!e.doc.dirty);
+        assert_eq!(e.windows.len(), 1);
+        assert_eq!(e.slots.len(), 1);
+        press_chars(&mut e, "A!");
+        assert!(frame(&mut e).contains("▎ Test!"));
+        press(&mut e, KeyCode::F(5));
+        assert_eq!(e.mode, Mode::Insert);
+        assert!(!frame(&mut e).contains("Markdown · LIVE"));
+        press(&mut e, KeyCode::F(5));
+        press(&mut e, KeyCode::Esc);
+        press_chars(&mut e, "u");
+        assert!(!frame(&mut e).contains("Test!"));
+        e.open_buffer_picker();
+        frame(&mut e);
+        e.buffer_picker = None;
+        assert!(frame(&mut e).contains("│ bold"));
+        e.open("other.txt".into());
+        assert!(!frame(&mut e).contains("Markdown · LIVE"));
+        e.switch_buffer(0);
+        assert!(frame(&mut e).contains("Markdown · LIVE"));
+        e.command("md off");
+        assert_eq!(frame(&mut e).matches("Test").count(), 1);
+    }
+
+    #[test]
+    fn markdown_preview_scrolls_below_source_and_recovers_after_resize() {
+        let md = (0..60)
+            .map(|i| format!("# Topic {i}\n"))
+            .collect::<String>();
+        let mut e = Editor::new(Document::from_text(&md));
+        e.command("markdown on");
+        let frame = |e: &mut Editor, cols: u16, rows: u16| {
+            let mut parser =
+                vt100::Parser::new(rows.try_into().unwrap(), cols.try_into().unwrap(), 0);
+            let mut bytes = vec![];
+            e.draw_at(&mut bytes, cols, rows).unwrap();
+            parser.process(&bytes);
+            parser.screen().contents()
+        };
+        let narrow = frame(&mut e, 48, 23);
+        assert!(
+            narrow.lines().nth(11).unwrap().contains("▎ Topic 0"),
+            "{narrow}"
+        );
+        e.key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT), 10);
+        let mut scroll = vec![];
+        e.draw_at(&mut scroll, 48, 23).unwrap();
+        assert!(String::from_utf8(scroll).unwrap().contains("Topic 3"));
+        assert_eq!(e.doc.row, 0);
+        assert!(!frame(&mut e, 30, 7).contains("Markdown · LIVE"));
+        press_chars(&mut e, "42G");
+        assert!(frame(&mut e, 100, 23).contains("▎ Topic 41"));
+        e.command("vs");
+        let split = frame(&mut e, 101, 24);
+        assert_eq!(split.matches("Markdown · LIVE").count(), 1, "{split}");
+        assert!(split.contains("W1") && split.contains("W2"));
     }
 
     #[test]

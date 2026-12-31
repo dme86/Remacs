@@ -124,6 +124,8 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Language-server manager | **`:mason`** or **`SPC l m`** |
 | Git plugin manager | **`:plugins`** |
 | Select characters / whole lines | **`v` / `V`** (Shift+V), then move the cursor. **`Esc`** cancels |
+| Move selected lines down / up | **`J` / `K`** in either Visual mode, optionally preceded by a count |
+| Live Markdown preview | **F5**, **`SPC m p`** or **`:md`** |
 | Yank / delete / change / paste over selection | **`y` / `d` / `c` / `p`** in either Visual mode |
 | Delete character / line | **`x` / `dd`** |
 | Yank line / paste after / paste before | **`yy` / `p` / `P`** (system clipboard shared with other apps) |
@@ -221,13 +223,41 @@ active mode key again or `Esc` to cancel.
 | Keys | Result |
 | --- | --- |
 | `3Vy` or `V2jy` | Copy the current line and the next two lines |
+| `VjJ` | Move this line and the next one down together, keeping both selected |
+| `Vk3K` | Move this line and the previous one up three places |
 | `Vkd` | Cut the current and previous lines |
 | `Vaf` | Select the surrounding function by whole lines in a supported language |
 | `Vjc` | Replace two lines by typing in Insert mode. Press `Esc`, then `u` to undo the whole change |
 | `Vjp` | Replace two lines with the clipboard contents |
 
+In either Visual mode, **J** and **K** move all touched lines, including
+blank lines. Press them repeatedly to adjust the position. Indentation,
+selection direction and the clipboard are preserved. Press `Esc`, then `u`
+to undo the last move, including a counted move like `3J`.
+
 After copying or cutting lines, use `p` to put the block below the cursor or
 `P` to put it above. The two paste commands also work after `yy` and `dd`.
+
+## Live Markdown preview
+
+Press **F5** while editing, even in Insert or Visual mode. In Normal mode,
+**`<leader> m p`**, **`:md`**, **`:markdown`** and **`:MarkdownPreview`**
+also toggle the preview. Use `:md on` or `:md off` to set it explicitly.
+Try it on this README or an unsaved buffer.
+
+The preview follows your cursor and updates as you type. It appears on the
+right in wide panes and below the source in narrow ones. If the pane is too
+small, enlarge it to bring the preview back. Each buffer remembers its setting
+while open. Your existing splits and focus stay intact.
+
+Scroll the preview with **Alt+↑/↓** or `:md up` and `:md down`. Moving the
+source cursor resumes automatic scrolling. Open LSP documentation takes
+priority for the Alt shortcuts.
+
+Remacs renders headings, emphasis, links, lists, task boxes, block quotes,
+code blocks and tables directly in the terminal. Images appear as alternative
+text and a destination. HTML stays literal. Previewing requires no browser,
+temporary file, HTTP server or network requests.
 
 ## Search the current buffer
 

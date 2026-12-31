@@ -229,6 +229,14 @@ impl Editor {
         if self.slots.len() > 1 {
             add("buffer_last", "Switch to previous buffer");
         }
+        add(
+            "markdown",
+            if self.markdown_enabled() {
+                "Hide Markdown preview"
+            } else {
+                "Show live Markdown preview"
+            },
+        );
         add("buffer_picker", "Search open buffers");
         add(
             "bufferline",
