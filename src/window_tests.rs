@@ -315,7 +315,7 @@ fn closing_last_window_is_rejected_without_losing_unsaved_text() {
     assert_eq!(editor.windows.len(), 1);
     assert_eq!(editor.doc.lsp_text(), "Xtext");
     assert!(editor.doc.dirty);
-    assert!(!editor.undo.is_empty());
+    assert!(!editor.doc.history.undo.is_empty());
 }
 
 #[test]
@@ -816,4 +816,64 @@ fn window_modifier_can_be_moved_or_disabled_without_disturbing_input() {
     assert!(matches!(e.prompt, Some(Prompt::Command(ref command)) if command.is_empty()));
     assert_eq!(e.active_window_id(), 2);
     assert_eq!(e.windows.len(), 2);
+}
+
+#[test]
+fn tree_splits_keep_unsaved_buffer_and_focus_selected_file() {
+    for (key, search) in [('v', false), ('s', false), ('v', true), ('s', true)] {
+        let project = Project::new();
+        let target = project.file("vs.rs", "second");
+        let mut e = editor("first");
+        e.doc.insert('!');
+        let mut tree = TreePlugin::new(e.lua.clone(), &project.0).unwrap();
+        tree.toggle().unwrap();
+        e.tree = Some(tree);
+        if search {
+            for c in "/vs".chars() {
+                e.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), 30);
+            }
+            assert_eq!(e.windows.len(), 1);
+        }
+        e.key(
+            KeyEvent::new(
+                KeyCode::Char(key),
+                if search {
+                    KeyModifiers::CONTROL
+                } else {
+                    KeyModifiers::NONE
+                },
+            ),
+            30,
+        );
+        assert_eq!(e.windows.len(), 2, "{key} search={search} {}", e.message);
+        let layout = e.current_layout();
+        assert_eq!(layout[1].x > layout[0].x, key == 'v');
+        assert_eq!(layout[1].y > layout[0].y, key == 's');
+        assert_eq!(e.active_window, 1);
+        assert_eq!(e.doc.path.as_ref(), Some(&target));
+        assert!(!e.tree.as_ref().unwrap().focused);
+        e.window_focus(e.windows[0].id);
+        assert!(e.doc.dirty);
+        assert_eq!(e.doc.line().iter().collect::<String>(), "!first");
+    }
+}
+
+#[test]
+fn tree_split_failure_keeps_layout_and_focus() {
+    let project = Project::new();
+    let target = project.file("broken", "");
+    std::fs::write(&target, [0xff]).unwrap();
+    let mut e = editor("first");
+    let mut tree = TreePlugin::new(e.lua.clone(), &project.0).unwrap();
+    tree.toggle().unwrap();
+    e.tree = Some(tree);
+    for expected in ["Open error", "Not enough width"] {
+        e.key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE), 30);
+        assert!(e.message.contains(expected), "{}", e.message);
+        assert_eq!(e.windows.len(), 1);
+        assert_eq!(e.slots.len(), 1);
+        assert!(e.tree.as_ref().unwrap().focused);
+        std::fs::write(&target, "valid").unwrap();
+        e.screen.size = Some((35, 30));
+    }
 }

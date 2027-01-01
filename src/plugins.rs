@@ -11,6 +11,7 @@ use crate::lua_runtime::LuaRuntime;
 pub enum TreeAction {
     None,
     Open(PathBuf),
+    Split(PathBuf, crate::windows::Axis),
     Editor,
     Close,
 }
@@ -95,6 +96,14 @@ impl TreePlugin {
             "open" => Ok(TreeAction::Open(PathBuf::from(
                 value.get::<String>("path")?,
             ))),
+            "vsplit" | "split" => Ok(TreeAction::Split(
+                PathBuf::from(value.get::<String>("path")?),
+                if action == "vsplit" {
+                    crate::windows::Axis::Columns
+                } else {
+                    crate::windows::Axis::Rows
+                },
+            )),
             "editor" => Ok(TreeAction::Editor),
             "close" => Ok(TreeAction::Close),
             _ => Ok(TreeAction::None),

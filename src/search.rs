@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(editor.doc.col, 3);
         type_keys(&mut editor, "n");
         assert_eq!(editor.doc.col, 6);
-        assert!(editor.undo.is_empty() && !editor.doc.dirty);
+        assert!(editor.doc.history.undo.is_empty() && !editor.doc.dirty);
     }
 
     #[test]

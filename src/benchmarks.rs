@@ -36,15 +36,19 @@ fn editor_costs() {
             &vec!["0123456789abcdef".repeat(4); n].join("\n"),
         ));
         editor.extensions.headless = true;
-        let doc = &editor.doc;
-        assert_eq!(doc.lines.len(), n);
+        assert_eq!(editor.doc.lines.len(), n);
+        editor.doc.begin_change();
+        editor.doc.record_rows(0, 1, 1);
         println!(
-            "{} lines, {} bytes per undo snapshot (estimated)",
-            n,
-            Snapshot::capture(doc).approx_bytes()
+            "{n} lines, {} bytes per single-line undo entry (estimated)",
+            editor.doc.history.retained_bytes()
         );
-        measure("Snapshot::capture + drop", 1, || {
-            black_box(Snapshot::capture(black_box(doc)));
+        editor.doc.history.undo.clear();
+        measure("single-line undo capture + drop", 1000, || {
+            editor.doc.begin_change();
+            editor.doc.record_rows(0, 1, 1);
+            black_box(editor.doc.history.retained_bytes());
+            editor.doc.history.undo.clear();
         });
         editor
             .lua
@@ -62,8 +66,8 @@ fn editor_costs() {
         for command in ["full", "single"] {
             measure(&format!("Lua {command} edit + undo capture"), 1, || {
                 dispatch(&mut editor, command);
-                assert_eq!(editor.undo.len(), 1);
-                editor.undo.clear();
+                assert_eq!(editor.doc.history.undo.len(), 1);
+                editor.doc.history.undo.clear();
             });
         }
     }

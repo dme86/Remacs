@@ -9,6 +9,7 @@ use std::{
 use crate::function_select::TextRange;
 
 pub struct Document {
+    pub(crate) history: crate::history::History,
     pub lines: Vec<Vec<char>>,
     pub path: Option<PathBuf>,
     pub row: usize,
@@ -35,6 +36,7 @@ impl Document {
             .collect();
         Self {
             lines,
+            history: Default::default(),
             path: None,
             row: 0,
             col: 0,
@@ -181,6 +183,7 @@ impl Document {
     }
 
     pub fn insert(&mut self, ch: char) {
+        self.record_rows(self.row, 1, 1 + usize::from(ch == '\n'));
         self.invalidate_syntax_from(self.row);
         if ch == '\n' {
             let tail = self.lines[self.row].split_off(self.col);
@@ -196,10 +199,12 @@ impl Document {
 
     pub fn backspace(&mut self) {
         if self.col > 0 {
+            self.record_rows(self.row, 1, 1);
             self.invalidate_syntax_from(self.row);
             self.col -= 1;
             self.lines[self.row].remove(self.col);
         } else if self.row > 0 {
+            self.record_rows(self.row - 1, 2, 1);
             self.invalidate_syntax_from(self.row - 1);
             let tail = self.lines.remove(self.row);
             self.row -= 1;
@@ -213,9 +218,11 @@ impl Document {
 
     pub fn delete(&mut self) {
         if self.col < self.line().len() {
+            self.record_rows(self.row, 1, 1);
             self.invalidate_syntax_from(self.row);
             self.lines[self.row].remove(self.col);
         } else if self.row + 1 < self.lines.len() {
+            self.record_rows(self.row, 2, 1);
             self.invalidate_syntax_from(self.row);
             let tail = self.lines.remove(self.row + 1);
             self.lines[self.row].extend(tail);
@@ -232,6 +239,13 @@ impl Document {
         replacement: Vec<Vec<char>>,
     ) -> Vec<Vec<char>> {
         let first = rows.start;
+        self.record_rows(
+            first,
+            rows.len(),
+            replacement
+                .len()
+                .max(usize::from(rows.len() == self.lines.len())),
+        );
         let removed = self.lines.splice(rows, replacement).collect();
         if self.lines.is_empty() {
             self.lines.push(Vec::new());
@@ -244,6 +258,7 @@ impl Document {
     }
 
     pub fn insert_line_below(&mut self, line: Vec<char>) {
+        self.record_rows(self.row + 1, 0, 1);
         self.invalidate_syntax_from(self.row + 1);
         self.row += 1;
         self.lines.insert(self.row, line);
@@ -252,6 +267,7 @@ impl Document {
     }
 
     pub fn insert_line_above(&mut self, line: Vec<char>) {
+        self.record_rows(self.row, 0, 1);
         self.invalidate_syntax_from(self.row);
         self.lines.insert(self.row, line);
         self.col = 0;
@@ -362,6 +378,7 @@ impl Document {
         {
             return;
         }
+        self.record_rows(range.start.row, range.end.row + 1 - range.start.row, 1);
         let mut joined = self.lines[range.start.row][..range.start.col].to_vec();
         joined.extend_from_slice(&self.lines[range.end.row][range.end.col..]);
         self.lines
@@ -385,6 +402,7 @@ impl Document {
         let first_len = first.len();
         let mut following: Vec<Vec<char>> = inserted.collect();
         let start_row = self.row;
+        self.record_rows(start_row, 1, following.len() + 1);
         if following.is_empty() {
             self.lines[self.row].splice(self.col..self.col, first);
             self.col += first_len;

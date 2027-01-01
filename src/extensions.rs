@@ -807,7 +807,7 @@ mod tests {
         );
         assert_eq!(e.doc.lsp_text(), "alpha\none\ntwo\ngamma");
         assert_eq!(untouched, e.doc.lines[0].as_ptr());
-        assert_eq!(e.undo.len(), 1);
+        assert_eq!(e.doc.history.undo.len(), 1);
         e.with_lua(10, |lua| {
             lua.eval("vimacs.buffer.edit_range(nil,1,1,function(d) d.lines={} end)")
         })

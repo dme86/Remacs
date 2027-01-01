@@ -65,6 +65,7 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Close window / keep only this window | **`SPC w c` / `SPC w o`**, **`Ctrl+W c` / `Ctrl+W o`**, or **`Ctrl+X 0` / `Ctrl+X 1`** |
 | Grow / shrink window; equal widths | **`SPC w >` / `SPC w <`**; **`SPC w =`** (also **`Ctrl+W`** variants) |
 | Fuzzy file search | **`SPC f /`** or **`:find`** |
+| Open selected file on the right / below | **v / s** in the tree or **Ctrl+V / Ctrl+S** in the file finder |
 | Toggle project file tree | **`SPC o p`**, **`SPC f t`** or **`Ctrl+N`** |
 | Floating LazyGit (Lua toggleterm plugin) | **`SPC g`** |
 | Floating project shell | **`Ctrl+T`** or **`SPC t`** |

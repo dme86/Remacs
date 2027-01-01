@@ -455,6 +455,7 @@ pub fn apply(doc: &mut Document, item: &Item, encoding: Encoding) -> Result<(), 
     {
         return Err("Completion edits overlap".into());
     }
+    doc.begin_change();
     let first_changed = edits[0].start.row;
     let mut caret = None;
     // Validate against the original snapshot, then splice from the end so
@@ -473,6 +474,11 @@ pub fn apply(doc: &mut Document, item: &Item, encoding: Encoding) -> Result<(), 
         } else {
             caret.map(|position| shifted_position(position, edit.end, replacement_end))
         };
+        doc.record_rows(
+            edit.start.row,
+            edit.end.row + 1 - edit.start.row,
+            edit.lines.len(),
+        );
         let tail = doc.lines[edit.end.row].split_off(edit.end.col);
         doc.lines[edit.start.row].truncate(edit.start.col);
         let mut inserted = edit.lines.into_iter();

@@ -17,6 +17,7 @@ mod finder_ui;
 mod function_select;
 mod help;
 mod help_ui;
+mod history;
 mod jumps;
 mod lsp;
 mod lsp_plugin;
@@ -83,7 +84,7 @@ use windows::Window;
 
 const TAB_WIDTH: usize = 4;
 const MAX_UNDO: usize = 100;
-const MAX_UNDO_BYTES: usize = 32 * 1024 * 1024; // per-buffer snapshot budget
+const MAX_UNDO_BYTES: usize = 32 * 1024 * 1024; // per-buffer history budget
 const COMPLETION_DELAY: Duration = Duration::from_millis(150);
 const COMPLETION_TIMEOUT: Duration = Duration::from_secs(5);
 // Subtle current-line tint. The normal terminal background is unchanged.
@@ -138,43 +139,6 @@ enum Prompt {
     Command(String),
     Search(search::Search),
     Quit,
-}
-
-#[derive(Clone)]
-struct Snapshot {
-    lines: Vec<Vec<char>>,
-    row: usize,
-    col: usize,
-    bytes: usize,
-}
-
-impl Snapshot {
-    fn capture(doc: &Document) -> Self {
-        let lines = doc.lines.clone();
-        let bytes = lines
-            .iter()
-            .map(|line| {
-                std::mem::size_of::<Vec<char>>() + line.capacity() * std::mem::size_of::<char>()
-            })
-            .sum();
-        Self {
-            lines,
-            row: doc.row,
-            col: doc.col,
-            bytes,
-        }
-    }
-    fn approx_bytes(&self) -> usize {
-        self.bytes
-    }
-
-    fn restore(self, doc: &mut Document) {
-        doc.lines = self.lines;
-        doc.row = self.row;
-        doc.col = self.col;
-        doc.dirty = true; // Never report an undo/redo buffer as safely saved.
-        doc.invalidate_syntax_from(0);
-    }
 }
 
 #[derive(Clone)]
@@ -240,8 +204,6 @@ struct PaintedLine {
 /// cursor and scroll state. Switching moves ownership without cloning text.
 struct StoredBuffer {
     doc: Document,
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
     scroll_row: usize,
     scroll_col: usize,
 }
@@ -375,8 +337,6 @@ struct Editor {
     available_update: Option<semver::Version>,
     register: Option<Register>,
     clipboard: Clipboard,
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
     insert_changed: bool,
     running: bool,
 }
@@ -466,8 +426,6 @@ impl Editor {
             available_update: None,
             register: None,
             clipboard: Clipboard::new(),
-            undo: Vec::new(),
-            redo: Vec::new(),
             insert_changed: false,
             running: true,
         }
@@ -828,11 +786,9 @@ impl Editor {
         let Some(item) = menu.items.get(menu.selected) else {
             return;
         };
-        let before = Snapshot::capture(&self.doc);
         let change = self.current_location();
         match completion::apply(&mut self.doc, item, menu.encoding) {
             Ok(()) => {
-                self.remember_snapshot(before);
                 if let Some(location) = change {
                     if let Err(error) = self.jumps.record_change(location) {
                         self.message = format!("Change history could not be saved: {error}");
@@ -1243,8 +1199,6 @@ impl Editor {
             self.activate(
                 StoredBuffer {
                     doc: next,
-                    undo: Vec::new(),
-                    redo: Vec::new(),
                     scroll_row: 0,
                     scroll_col: 0,
                 },
@@ -1419,8 +1373,6 @@ impl Editor {
         StoredBuffer {
             // An empty placeholder is replaced, never cloned or displayed.
             doc: std::mem::replace(&mut self.doc, Document::empty()),
-            undo: std::mem::take(&mut self.undo),
-            redo: std::mem::take(&mut self.redo),
             scroll_row: self.scroll_row,
             scroll_col: self.scroll_col,
         }
@@ -1430,8 +1382,6 @@ impl Editor {
         self.dismiss_help();
         self.dismiss_completion();
         self.doc = next.doc;
-        self.undo = next.undo;
-        self.redo = next.redo;
         self.scroll_row = next.scroll_row;
         self.scroll_col = next.scroll_col;
         self.active_slot = index;
@@ -1757,8 +1707,6 @@ impl Editor {
             self.next_buffer_id += 1;
             self.syntax = SyntaxEngine::new(&self.doc);
             self.syntax.set_enabled(enabled);
-            self.undo.clear();
-            self.redo.clear();
             self.scroll_row = 0;
             self.scroll_col = 0;
             self.insert_changed = false;
@@ -1788,22 +1736,7 @@ impl Editor {
 
     fn remember(&mut self) {
         self.record_current_change();
-        let snapshot = Snapshot::capture(&self.doc);
-        self.remember_snapshot(snapshot);
-    }
-
-    fn remember_snapshot(&mut self, snapshot: Snapshot) {
-        let next_bytes = snapshot.approx_bytes();
-        let mut used = self.undo.iter().map(Snapshot::approx_bytes).sum::<usize>();
-        while !self.undo.is_empty()
-            && (self.undo.len() >= MAX_UNDO || used.saturating_add(next_bytes) > MAX_UNDO_BYTES)
-        {
-            used = used.saturating_sub(self.undo.remove(0).approx_bytes());
-        }
-        // Keep at least the most recent snapshot even if the document
-        // exceeds the budget, so undo remains possible for large files.
-        self.undo.push(snapshot);
-        self.redo.clear();
+        self.doc.begin_change();
     }
 
     fn insert_change(&mut self) {
@@ -1814,23 +1747,23 @@ impl Editor {
     }
 
     fn undo(&mut self) {
-        if let Some(previous) = self.undo.pop() {
-            self.redo.push(Snapshot::capture(&self.doc));
-            previous.restore(&mut self.doc);
-            self.message = "Undo".into();
+        self.message = if self.doc.replay(true) {
+            self.insert_changed = false;
+            "Undo"
         } else {
-            self.message = "Nothing to undo".into();
+            "Nothing to undo"
         }
+        .into();
     }
 
     fn redo(&mut self) {
-        if let Some(next) = self.redo.pop() {
-            self.undo.push(Snapshot::capture(&self.doc));
-            next.restore(&mut self.doc);
-            self.message = "Redo".into();
+        self.message = if self.doc.replay(false) {
+            self.insert_changed = false;
+            "Redo"
         } else {
-            self.message = "Nothing to redo".into();
+            "Nothing to redo"
         }
+        .into();
     }
 
     fn begin_insert(&mut self) {
@@ -1860,7 +1793,7 @@ impl Editor {
                 self.message = format!("Tree plugin error: {error}");
             } else if tree.visible {
                 self.message =
-                    "Tree: / or f fuzzy find  j/k move  Enter open  Tab/Esc editor".into();
+                    "Tree: / or f fuzzy find  j/k move  Enter open  v right  s below  Tab/Esc editor".into();
             }
             self.tree = Some(tree);
         }
@@ -1880,7 +1813,9 @@ impl Editor {
             KeyCode::Esc => "esc".into(),
             KeyCode::Tab => "tab".into(),
             KeyCode::BackTab => "backtab".into(),
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => "ctrl-u".into(),
+            KeyCode::Char(c @ ('u' | 'v' | 's')) if key.modifiers == KeyModifiers::CONTROL => {
+                format!("ctrl-{c}")
+            }
             KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => "ctrl-p".into(),
             KeyCode::Backspace => "backspace".into(),
             KeyCode::Left => "left".into(),
@@ -1913,8 +1848,9 @@ impl Editor {
                     tree.close();
                 }
             }
+            TreeAction::Split(path, axis) => self.open_in_window(path, Some(axis)),
             TreeAction::Open(path) => {
-                self.open(path.to_string_lossy().into_owned());
+                self.open_in_window(path.clone(), None);
                 if self
                     .doc
                     .path
@@ -2172,6 +2108,11 @@ impl Editor {
         }
 
         self.remember();
+        self.doc.record_rows(
+            if down { first } else { first - steps },
+            end - first + steps,
+            end - first + steps,
+        );
         let target = if down {
             self.doc.lines[first..end + steps].rotate_left(end - first);
             first + steps
@@ -2354,38 +2295,50 @@ impl Editor {
     }
 
     fn open(&mut self, name: String) {
-        let path = PathBuf::from(&name);
-        if let Some(index) = self.named_slot(&path) {
+        self.open_in_window(PathBuf::from(name), None);
+    }
+
+    fn open_in_window(&mut self, path: PathBuf, split: Option<windows::Axis>) {
+        // Load first so an unreadable file never leaves an extra pane.
+        let existing = self.named_slot(&path);
+        let loaded = if existing.is_none() {
+            match Document::open(path.clone()) {
+                Ok(doc) => Some(doc),
+                Err(error) => {
+                    self.message = format!("Open error: {error}");
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        if split.is_some_and(|axis| !self.split_axis(axis)) {
+            return;
+        }
+        if let Some(index) = existing {
             if index != self.active_slot {
                 self.switch_buffer(index);
             } else {
-                self.message = format!("Already open: {name}");
+                self.message = format!("Already open: {}", path.display());
             }
-            return;
-        }
-        match Document::open(path) {
-            Ok(doc) => {
-                self.record_current_jump();
-                let previous = self.active_slot;
-                let current = self.take_current();
-                self.slots[previous] = Some(current);
-                let index = self.slots.len();
-                self.slots.push(None);
-                self.buffer_ids.push(self.next_buffer_id);
-                self.next_buffer_id += 1;
-                self.last_slot = Some(previous);
-                self.activate(
-                    StoredBuffer {
-                        doc,
-                        undo: Vec::new(),
-                        redo: Vec::new(),
-                        scroll_row: 0,
-                        scroll_col: 0,
-                    },
-                    index,
-                );
-            }
-            Err(error) => self.message = format!("Open error: {error}"),
+        } else if let Some(doc) = loaded {
+            self.record_current_jump();
+            let previous = self.active_slot;
+            let current = self.take_current();
+            self.slots[previous] = Some(current);
+            let index = self.slots.len();
+            self.slots.push(None);
+            self.buffer_ids.push(self.next_buffer_id);
+            self.next_buffer_id += 1;
+            self.last_slot = Some(previous);
+            self.activate(
+                StoredBuffer {
+                    doc,
+                    scroll_row: 0,
+                    scroll_col: 0,
+                },
+                index,
+            );
         }
     }
 
@@ -3647,7 +3600,7 @@ impl Editor {
                     format!("HELP  Alt+↑↓ Scroll{overloads} · Ctrl+G Dismiss")
                 }
                 None if self.tree.as_ref().is_some_and(|tree| tree.focused) =>
-                    "TREE  / or f Find  j/k Move  l/Enter Open  . Hidden  r Refresh  Tab/Esc Editor  q Close".into(),
+                    "TREE  / or f Find  j/k Move  Enter Open  v Right  s Below  . Hidden  r Refresh  Tab/Esc Editor  q Close".into(),
                 None => match self.sequence {
                     Sequence::MarkSet => "m → a-z File mark | A-Z Global mark".into(),
                     Sequence::MarkLine => "' → mark (first nonblank on line)".into(),
@@ -4401,7 +4354,7 @@ mod tests {
         editor.scroll_row = 2;
         editor.scroll_col = 4;
         assert_eq!(editor.dirty_buffers(), 2);
-        let before_undo = editor.undo.len();
+        let before_undo = editor.doc.history.undo.len();
 
         let status = paint(&mut editor);
         assert!(status.contains("B 2/2  ●2  SPC b s"));
@@ -4416,7 +4369,7 @@ mod tests {
         assert_eq!(editor.active_slot, 1);
         assert_eq!((editor.scroll_row, editor.scroll_col), before_scroll);
         assert_eq!(
-            editor.undo.len(),
+            editor.doc.history.undo.len(),
             before_undo,
             "save-all must not wipe undo"
         );
@@ -5294,7 +5247,7 @@ mod tests {
         assert_eq!((editor.doc.row, editor.doc.col), (51, 2));
         assert!(!editor.doc.dirty);
         assert_eq!(editor.doc.revision, 0);
-        assert!(editor.undo.is_empty() && editor.redo.is_empty());
+        assert!(editor.doc.history.undo.is_empty() && editor.doc.history.redo.is_empty());
     }
 
     #[test]
@@ -5340,7 +5293,7 @@ mod tests {
             assert_eq!((editor.doc.row, editor.doc.col), (23, 6));
             assert_eq!(editor.doc.revision, 0);
             assert!(!editor.doc.dirty);
-            assert!(editor.undo.is_empty());
+            assert!(editor.doc.history.undo.is_empty());
         }
     }
 
@@ -5845,7 +5798,7 @@ mod tests {
         assert_eq!(editor.selection.unwrap().start.row, 3);
         assert_eq!(editor.doc.row, 4);
         press_chars(&mut editor, "J");
-        assert_eq!(editor.undo.len(), 1);
+        assert_eq!(editor.doc.history.undo.len(), 1);
         press_chars(&mut editor, "K");
         assert_eq!(editor.doc.lsp_text(), "old\r\nc\r\n  β\r\n\r\nd\r\n");
         assert_eq!(editor.clipboard.read().unwrap(), "old\n");
@@ -5871,7 +5824,7 @@ mod tests {
         press_chars(&mut e, "99J");
         assert_eq!(e.doc.lsp_text(), "aa\ndd\nbb\ncc");
         assert_eq!((e.doc.row, e.doc.col), (2, 1));
-        assert_eq!(e.undo.len(), 2);
+        assert_eq!(e.doc.history.undo.len(), 2);
     }
 
     #[test]
@@ -5971,7 +5924,7 @@ mod tests {
         assert_eq!((editor.doc.row, editor.doc.col), (4, 0));
         press_chars(&mut editor, "u");
         assert_eq!(editor.doc.lsp_text(), "alpha\n\n世界\nlast");
-        assert!(editor.undo.is_empty());
+        assert!(editor.doc.history.undo.is_empty());
     }
 
     #[test]
@@ -6268,7 +6221,7 @@ mod tests {
         press(&mut editor, KeyCode::Char('p'));
         assert_eq!(editor.doc.lsp_text(), "one\ntwo");
         assert!(!editor.doc.dirty);
-        assert!(editor.undo.is_empty());
+        assert!(editor.doc.history.undo.is_empty());
     }
 
     #[test]
@@ -6524,8 +6477,8 @@ mod tests {
         let before = (
             editor.doc.lsp_text(),
             editor.doc.revision,
-            editor.undo.len(),
-            editor.redo.len(),
+            editor.doc.history.undo.len(),
+            editor.doc.history.redo.len(),
         );
         provide_completions(
             &mut editor,
@@ -6540,8 +6493,8 @@ mod tests {
             (
                 editor.doc.lsp_text(),
                 editor.doc.revision,
-                editor.undo.len(),
-                editor.redo.len()
+                editor.doc.history.undo.len(),
+                editor.doc.history.redo.len()
             ),
             before
         );

@@ -5,7 +5,7 @@ See the [release process](releases.md) and [Lua API](lua-api.md) for additional 
 ## Scope
 
 **Included in Vimacs:** opening, editing, and saving text; Vim-style Normal/Insert
-modes, basic motions, search and replace, line yank/delete/paste, snapshot-based undo/redo,
+modes, basic motions, search and replace, line yank/delete/paste, line-based undo/redo,
 Doom-inspired leader shortcuts, hybrid relative line numbers, current-line highlighting,
 built-in syntax highlighting, multiple buffers, nested split windows, persistent jumps and marks,
 native clipboard integration, context help, asynchronous LSP diagnostics, navigation,
@@ -13,8 +13,8 @@ rename, text-based code actions, hover, signature help and completion, a Lua ser
 manager, a file finder, floating terminals, status line, and minibuffer.
 
 **Not yet included:** LSP file operations, tab pages or mouse support. This release is not
-intended to replace a full-featured editor yet. Undo currently keeps up to 100 in-memory whole-document snapshots;
-some complex Unicode grapheme clusters and control sequences need more work.
+intended to replace a full-featured editor yet. Undo stores inverse line edits in memory.
+Some complex Unicode grapheme clusters and control sequences need more work.
 
 ## Development
 
@@ -50,7 +50,7 @@ VIMACS_BENCH=1 cargo test --locked --release --bin vimacs benchmarks::editor_cos
 The [benchmark](../src/benchmarks.rs) warms each case once and reports the median and minimum per operation across nine samples. Compare the same architecture, Rust toolchain and build profile. These are measurements without timing thresholds.
 
 - Buffers contain 10,000 or 100,000 lines of 64 ASCII characters. Compare a whole-buffer Lua draft with a one-line range edit. Both include callback dispatch, commit and undo capture.
-- Snapshot capture and drop are measured separately. The byte estimate includes line storage and vector headers, excluding allocator overhead.
+- Single-line undo capture and drop are measured separately from Lua dispatch. The byte estimate includes line storage and vector headers, excluding allocator overhead.
 - Repeated picker creation and closing and timer scheduling and cancellation exercise the Lua queue and host. Timer timings measure dispatch, excluding final worker joins. The test checks that no views, jobs or temporary callback registrations remain.
 
 ## Build the handbook

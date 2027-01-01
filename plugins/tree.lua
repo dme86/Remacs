@@ -225,14 +225,20 @@ function tree.paste_query(text)
 end
 
 function tree.on_key(key)
+  local action = "open"
+  if key == "ctrl-v" or (not tree.searching and key == "v") then
+    action = "vsplit"
+  elseif key == "ctrl-s" or (not tree.searching and key == "s") then
+    action = "split"
+  end
   if tree.searching then
     if key == "esc" then
       cancel_search()
-    elseif key == "enter" then
+    elseif key == "enter" or action ~= "open" then
       local node = tree.results[tree.search_selected]
       if node then
         cancel_search()
-        return { action = "open", path = node.path }
+        return { action = action, path = node.path }
       end
     elseif key == "down" or key == "tab" then
       tree.search_selected = math.min(#tree.results, tree.search_selected + 1)
@@ -283,12 +289,12 @@ function tree.on_key(key)
         end
       end
     end
-  elseif key == "enter" or key == "space" then
+  elseif key == "enter" or key == "space" or action ~= "open" then
     if node then
       if node.dir then
         toggle_dir(node)
       else
-        return { action = "open", path = node.path }
+        return { action = action, path = node.path }
       end
     end
   elseif key == "r" then

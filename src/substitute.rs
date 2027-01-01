@@ -113,6 +113,7 @@ impl Editor {
         let changed = edits.len();
         self.remember();
         for (row, _, text) in edits {
+            self.doc.record_rows(row, 1, 1);
             self.doc.lines[row] = text;
         }
         self.doc.row = first_row;
@@ -169,7 +170,7 @@ mod tests {
             "s/x/y/",
         ] {
             e.command(cmd);
-            assert!(!e.doc.dirty && e.undo.is_empty());
+            assert!(!e.doc.dirty && e.doc.history.undo.is_empty());
             assert_eq!(e.doc.lsp_text(), "keep");
         }
     }

@@ -122,7 +122,7 @@ vimacs.buffer.edit_range(nil, 10, 12, function(d)
 end)
 ```
 
-The bounds are one-based and inclusive. Here `d.lines[1]` represents document line 10. Cursor coordinates remain document-relative. Assign an empty array to delete the selected lines. Only the requested lines travel to Lua and only that range is spliced back. Undo still stores a full document snapshot. A stale revision rejects the edit.
+The bounds are one-based and inclusive. Here `d.lines[1]` represents document line 10. Cursor coordinates remain document-relative. Assign an empty array to delete the selected lines. Only the requested lines travel to Lua and only that range is spliced back. Undo retains the original lines of the edited range. A stale revision rejects the edit.
 
 ## Pin managed Git plugins
 

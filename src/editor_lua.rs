@@ -465,8 +465,15 @@ impl Editor {
                 let apply = |doc: &mut Document| {
                     if let Some(range) = range {
                         let start = range.start;
-                        doc.lines
-                            .splice(range, lines.expect("validated range replacement"));
+                        let replacement = lines.expect("validated range replacement");
+                        doc.record_rows(
+                            start,
+                            range.len(),
+                            replacement
+                                .len()
+                                .max(usize::from(range.len() == doc.lines.len())),
+                        );
+                        doc.lines.splice(range, replacement);
                         if doc.lines.is_empty() {
                             doc.lines.push(Vec::new());
                         }
@@ -490,8 +497,7 @@ impl Editor {
                 } else {
                     let buffer = self.slots[index].as_mut().expect("inactive buffer");
                     if kind != "cursor" {
-                        push_snapshot(&mut buffer.undo, Snapshot::capture(&buffer.doc));
-                        buffer.redo.clear();
+                        buffer.doc.begin_change();
                     }
                     apply(&mut buffer.doc);
                 }
@@ -1049,17 +1055,6 @@ impl Editor {
     }
 }
 
-pub(super) fn push_snapshot(undo: &mut Vec<Snapshot>, snapshot: Snapshot) {
-    let incoming = snapshot.approx_bytes();
-    let mut retained: usize = undo.iter().map(Snapshot::approx_bytes).sum();
-    while !undo.is_empty()
-        && (undo.len() >= MAX_UNDO || retained.saturating_add(incoming) > MAX_UNDO_BYTES)
-    {
-        retained = retained.saturating_sub(undo.remove(0).approx_bytes());
-    }
-    undo.push(snapshot);
-}
-
 pub(super) fn mutate_document(
     doc: &mut Document,
     lines: Option<Vec<Vec<char>>>,
@@ -1067,6 +1062,7 @@ pub(super) fn mutate_document(
     position: Option<(usize, usize)>,
 ) {
     if let Some(lines) = lines {
+        doc.record_replacement(&lines);
         doc.lines = lines;
         doc.row = doc.row.min(doc.lines.len() - 1);
         doc.col = doc.col.min(doc.line().len());
@@ -1191,7 +1187,7 @@ mod tests {
         press(&mut e, KeyCode::Down);
         press(&mut e, KeyCode::Enter);
         assert_eq!(e.message, "b");
-        assert_eq!(e.undo.len(), 1);
+        assert_eq!(e.doc.history.undo.len(), 1);
         press(&mut e, KeyCode::Char('u'));
         assert_eq!(e.doc.lsp_text(), "original");
     }
@@ -1264,7 +1260,7 @@ mod tests {
         );
         assert_eq!(editor.doc.lsp_text(), "café\n世界");
         assert!(editor.doc.dirty);
-        assert_eq!(editor.undo.len(), 1);
+        assert_eq!(editor.doc.history.undo.len(), 1);
         editor.command("undo");
         assert_eq!(editor.doc.lsp_text(), "héllo\n界");
         eval(
@@ -1306,7 +1302,7 @@ mod tests {
         );
         assert_eq!(editor.buffer_ids[editor.active_slot], active_id);
         assert_eq!(editor.doc.lsp_text(), "second café");
-        assert!(editor.undo.is_empty());
+        assert!(editor.doc.history.undo.is_empty());
         assert_eq!(
             editor.buffer_document(first_id).unwrap().lsp_text(),
             "changed 🙂"
@@ -1385,7 +1381,7 @@ mod tests {
         editor.command("broken-plugin");
         assert!(editor.message.contains("plugin failure"));
         assert_eq!(editor.doc.lsp_text(), "keep this 界");
-        assert!(editor.undo.is_empty());
+        assert!(editor.doc.history.undo.is_empty());
         eval(
             &mut editor,
             "vimacs.buffer.insert(vimacs.buffer.current(), 'still working ')",
@@ -1515,7 +1511,7 @@ mod tests {
         editor.command("visual_delete");
         assert_eq!(editor.clipboard.read().unwrap(), "keep");
         assert!(matches!(editor.register, Some(Register::Text(ref text)) if text == "keep"));
-        assert!(editor.undo.is_empty());
+        assert!(editor.doc.history.undo.is_empty());
     }
 
     #[test]

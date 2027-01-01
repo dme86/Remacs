@@ -72,10 +72,11 @@ discarding unsaved changes. `:q!` still exits without saving.
 Buffers are kept **in memory only**, with no session persistence or
 automatic disk swap. Switching uses Rust ownership moves (no document clone);
 the bundled syntax grammars and theme are loaded once and shared by all
-buffers. Undo histories still use snapshots, but the editor now limits retained
-history to **100 steps or roughly 32 MiB per buffer**, whichever is smaller.
-For very large files, at least one undo snapshot is preserved even if it
-exceeds the limit. Incremental/delta-based undo is planned later.
+buffers. Undo and redo share a budget of **100 steps or roughly 32 MiB per buffer**.
+Vimacs stores the original lines of each edited range. Repeated typing on
+one line in the same insert session keeps one copy of that line. A very
+long line or a large replacement can still be expensive. The most recent
+step is kept even when it exceeds the budget.
 
 ## Split windows
 
@@ -132,6 +133,12 @@ a selected file with Enter. Tab or Esc returns focus to the editor; q
 closes the sidebar. Press . to show/hide dotfiles, r to refresh, and g/G
 to jump to the first/last entry. Opening a different file preserves
 unsaved changes in the original buffer.
+
+To compare two files, select the second file in the tree and press **v** to
+open it on the **right** or **s** to open it **below** the current window.
+Focus moves to the new pane. An already open file uses its existing buffer,
+including unsaved edits. In the file finder use **Ctrl+V** or **Ctrl+S**
+respectively, so typing plain v and s still filters the results.
 
 The tree is implemented in **plugins/tree.lua** and executed by the shared
 Lua 5.4 runtime (mlua). Rust provides filesystem metadata (`vimacs.fs.list`),
@@ -204,7 +211,7 @@ Locations persist as a small JSON file:
 - Linux: **${XDG_STATE_HOME:-~/.local/state}/vimacs/jumps.json**
 
 Only absolute file paths, line/column coordinates, and named marks are
-saved—not unsaved text, document buffers, or undo snapshots. The history
+saved—not unsaved text, document buffers, or undo history. The history
 holds at most **200 jumps and 200 edits**; repeated changes on the same
 line are collapsed. Distinct jump columns on the same line remain separate,
 and new jumps after going backward discard the previous forward branch.

@@ -685,7 +685,7 @@ mod tests {
         confirm(&mut e);
         assert!(e.message.contains("changed since preview"), "{}", e.message);
         assert_eq!(e.doc.lsp_text(), original);
-        assert!(e.undo.is_empty());
+        assert!(e.doc.history.undo.is_empty());
         fs::write(&file, &text).unwrap();
         e.preview_edit(&result, Encoding::Utf16);
         confirm(&mut e);

@@ -231,8 +231,6 @@ impl Plan {
                 let index = e.slots.len();
                 e.slots.push(Some(StoredBuffer {
                     doc: disk.unwrap(),
-                    undo: Vec::new(),
-                    redo: Vec::new(),
                     scroll_row: 0,
                     scroll_col: 0,
                 }));
@@ -245,8 +243,7 @@ impl Plan {
                 &mut e.doc
             } else {
                 let stored = e.slots[index].as_mut().unwrap();
-                editor_lua::push_snapshot(&mut stored.undo, Snapshot::capture(&stored.doc));
-                stored.redo.clear();
+                stored.doc.begin_change();
                 &mut stored.doc
             };
             let lines = after.split('\n').map(|s| s.chars().collect()).collect();
