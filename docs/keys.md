@@ -172,3 +172,9 @@ vimacs.commands.run("popup", "trigger 2")
 vimacs.commands.run("popup", "finder bottom")
 vimacs.commands.run("popup", "finder-rows 12")
 ```
+
+## Git changes
+
+Press **Leader c n** for the next change or **Leader c p** for the previous
+one. The sequence wraps at either end of the file. Leader defaults to Space.
+The aliases `]c` and `[c` also work. See [GitSigns](terminal.md#changes-beside-the-line-numbers).

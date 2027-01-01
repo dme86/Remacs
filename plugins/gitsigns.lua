@@ -68,7 +68,13 @@ api.commands.add("gitsigns", function(args)
   if args~="" then refresh() end
   api.message("Git signs "..(config.enabled and "on" or "off").." · base "..config.base)
 end)
-for key,direction in pairs({["] c"]="next",["[ c"]="prev"}) do
-  api.keymap.set("normal",key,function() api.commands.run("gitsigns",direction) end)
+local jumps = {
+  ["<leader> c n"] = "next", ["<leader> c p"] = "prev",
+  ["] c"] = "next", ["[ c"] = "prev",
+}
+for key, direction in pairs(jumps) do
+  api.keymap.set("normal", key, function()
+    api.commands.run("gitsigns", direction)
+  end)
 end
 return M

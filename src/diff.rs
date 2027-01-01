@@ -516,7 +516,7 @@ mod tests {
         e.command("gitsigns head");
         wait(&mut e);
         assert_eq!(e.signs.views[&id].changes.hunks, [1, 4]);
-        for (keys, row) in [("[c", 1), ("]c", 4), ("]c", 1)] {
+        for (keys, row) in [(" cp", 1), (" cn", 4), (" cn", 1), ("[c", 4), ("]c", 1)] {
             for ch in keys.chars() {
                 e.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE), 18);
             }

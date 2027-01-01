@@ -35,6 +35,16 @@ def link(name, current):
     return f'<a href="{name}.html"{active}>{html.escape(titles[name])}</a>'
 
 
+def permalink(match):
+    level, anchor, title = match.groups()
+    # Avoid nesting links when a Markdown heading already contains one.
+    if "<a " in title:
+        content = f'{title} <a class="permalink" href="#{anchor}" aria-label="Link to section">#</a>'
+    else:
+        content = f'<a class="permalink" href="#{anchor}">{title}<span aria-hidden="true"> #</span></a>'
+    return f'<h{level} id="{anchor}">{content}</h{level}>'
+
+
 for i, (name, text) in enumerate(pages.items()):
     body = subprocess.check_output(
         ["pandoc", "-f", "gfm", "-t", "html5", "--wrap=none"],
@@ -54,6 +64,8 @@ for i, (name, text) in enumerate(pages.items()):
             toc.append(f'<a href="#{anchor}">{html.escape(plain(title))}</a>')
         search.append([name + ".html#" + anchor, titles[name], plain(title),
                        " ".join(plain(section).split())])
+    # Add links after indexing to keep the visual marker out of search and navigation.
+    body = re.sub(r'<h([2-6]) id="([^"]+)">(.*?)</h\1>', permalink, body, flags=re.S)
     nav = "".join(f"<h3>{group}</h3>" + "".join(link(n, name) for n in items)
                   for group, items in groups.items())
     if name == "index":

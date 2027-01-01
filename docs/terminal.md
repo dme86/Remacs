@@ -57,8 +57,9 @@ you leave running in project A is still there when you return from project B.
 ## Changes beside the line numbers
 
 GitSigns compares unsaved text against the index. Use `:gitsigns head`
-to include staged changes and `:gitsigns index` to switch back. Move with
-`]c` and `[c`. Use `:gitsigns refresh` after staging externally or wait for
+to include staged changes and `:gitsigns index` to switch back. Press
+**Leader c n** for the next change or **Leader c p** for the previous one.
+Leader defaults to Space. The original `]c` and `[c` shortcuts still work. Use `:gitsigns refresh` after staging externally or wait for
 the periodic check. `:gitsigns toggle` hides or restores signs.
 
 ```lua
