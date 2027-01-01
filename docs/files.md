@@ -100,6 +100,13 @@ With one window and no visible tree, Tab leaves the view unchanged. These
 focus actions never follow jump history. Insert/Visual mode, prompts, pickers
 and terminal popups retain their own input handling.
 
+With multiple windows, the Normal mode footer shows shortcuts for switching,
+saving and closing a split when space permits. Use **`:w`** to save the focused
+buffer. Press **Ctrl+W** then **c** (or run **`:close`**) to close just that
+window. Unsaved changes remain in the buffer, accessible via **Ctrl+P**.
+To save and close one pane, use **`:w`**, check that the save succeeded,
+then **Ctrl+W c**. **`:wq`** quits the editor.
+
 Each window keeps its own cursor and scroll position. Two windows displaying
 the same buffer share text, dirty state and undo history, so edits appear in
 both without creating duplicate files or conflicting copies. Up to 16 windows

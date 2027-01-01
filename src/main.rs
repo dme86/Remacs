@@ -2960,6 +2960,47 @@ impl Editor {
         self.draw_at(output, cols, rows)
     }
 
+    fn idle_footer(&self, width: usize) -> String {
+        if self.mode != Mode::Normal || self.windows.len() < 2 {
+            return self.message.clone();
+        }
+        let switch = if self.tree.as_ref().is_some_and(|tree| tree.visible) {
+            "Ctrl+W w"
+        } else {
+            "Tab"
+        };
+        let available = width.saturating_sub(update::VERSION.len() + 3);
+        let full = format!("{switch} Switch | :w Save | Ctrl+W c Close split");
+        let compact = format!("{switch} Next | :w Save | :close");
+        let message = self.message.as_str();
+        if message.is_empty() || message == WELCOME {
+            return if full.len() <= available {
+                full
+            } else {
+                compact
+            };
+        }
+        let room = available.saturating_sub(message.width() + 3);
+        for hint in [&full, &compact] {
+            if hint.len() <= room {
+                return format!("{message}   {hint}");
+            }
+        }
+        // The active filename is also shown in the pane status line.
+        if message.starts_with(&format!(
+            "Window {}/{}: ",
+            self.active_window + 1,
+            self.windows.len()
+        )) || message.starts_with(&format!(
+            "Buffer {}/{}: ",
+            self.active_slot + 1,
+            self.slots.len()
+        )) {
+            return compact;
+        }
+        self.message.clone()
+    }
+
     // Compare the current viewport with the last painted frame. A simple j/k
     // movement repaints only changed gutter/active rows and the status line,
     // without clearing the screen.
@@ -3644,7 +3685,7 @@ impl Editor {
                     Sequence::MarkExact => "` → mark (exact position)".into(),
                     Sequence::None => if self.lua.key_pending() {
                         format!("{} → {}", self.lua.pending_keys(), self.lua.key_hint())
-                    } else { self.count.map_or_else(|| self.message.clone(), |n| n.to_string()) },
+                    } else { self.count.map_or_else(|| self.idle_footer(width), |n| n.to_string()) },
                 },
             };
             // Shorten the startup hint before dropping the version. Prompts
@@ -4584,6 +4625,29 @@ mod tests {
             .screen()
             .contents()
             .ends_with(&format!(":{}", "a".repeat(79))));
+    }
+
+    #[test]
+    fn split_footer_tracks_tree_and_preserves_input_and_errors() {
+        let mut editor = Editor::new(Document::empty());
+        assert!(!paint(&mut editor).contains("Close split"));
+        assert!(editor.window_split());
+        assert!(paint(&mut editor).contains("Tab Switch | :w Save | Ctrl+W c Close split"));
+        editor.toggle_tree();
+        editor.tree.as_mut().unwrap().leave();
+        editor.message.clear();
+        assert!(paint(&mut editor).contains("Ctrl+W w Switch"));
+        editor.prompt = Some(Prompt::Command("w".into()));
+        let frame = paint(&mut editor);
+        assert!(frame.contains(":w"));
+        assert!(!frame.contains("Close split"));
+        editor.prompt = None;
+        editor.message = "Cannot save file".into();
+        assert_eq!(editor.idle_footer(32), "Cannot save file");
+        editor.message.clear();
+        assert!(editor.idle_footer(45).contains(":close"));
+        assert!(editor.window_close());
+        assert!(!editor.idle_footer(120).contains("Close split"));
     }
 
     #[test]
