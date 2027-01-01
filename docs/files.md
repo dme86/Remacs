@@ -100,6 +100,15 @@ With one window and no visible tree, Tab leaves the view unchanged. These
 focus actions never follow jump history. Insert/Visual mode, prompts, pickers
 and terminal popups retain their own input handling.
 
+### Temporarily maximize a split
+
+Press **Ctrl+W z** or **Leader w z** to fill the editing area with the
+focused split. Press it again to restore the previous layout and pane sizes.
+The footer changes from **Zoom** to **Restore**. You can also use `:zoom`.
+Cycle through maximized views with **Tab** (**Ctrl+W w** with the tree open).
+Splitting, closing or resizing returns to the layout. **Ctrl+W o** closes
+the other windows permanently, leaving their buffers available.
+
 With multiple windows, the Normal mode footer shows shortcuts for switching,
 saving and closing a split when space permits. Use **`:w`** to save the focused
 buffer. Press **Ctrl+W** then **c** (or run **`:close`**) to close just that

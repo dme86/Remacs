@@ -372,6 +372,7 @@ impl Editor {
                         }
                     }
                     "resize" => self.window_resize(action.get("delta")?),
+                    "zoom" => self.window_zoom(),
                     "equalize" => self.window_equalize(),
                     _ => return Err(mlua::Error::external("unknown window operation")),
                 }
@@ -598,6 +599,7 @@ impl Editor {
                 self.window_close();
             }
             "window_only" => self.window_only(),
+            "window_zoom" => self.window_zoom(),
             "window_grow" => {
                 self.window_resize(explicit.unwrap_or(5).min(isize::MAX as usize) as isize)
             }

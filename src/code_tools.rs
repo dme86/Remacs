@@ -249,6 +249,14 @@ impl Editor {
         );
         if self.windows.len() > 1 {
             add("window_next", "Focus next split");
+            add(
+                "window_zoom",
+                if self.window_zoomed {
+                    "Restore split layout"
+                } else {
+                    "Maximize split"
+                },
+            );
             add("window_equalize", "Balance splits");
         }
         add("window_split", "Split to the right");

@@ -423,7 +423,10 @@ impl Editor {
             width: columns.saturating_sub(sidebar_width),
             height: rows.saturating_sub(1) as usize,
         };
-        if root.width < self.layout.minimum(Columns) || root.height < self.layout.minimum(Rows) {
+        if self.window_zoomed
+            || root.width < self.layout.minimum(Columns)
+            || root.height < self.layout.minimum(Rows)
+        {
             return vec![root];
         }
         let mut panes = Vec::with_capacity(self.windows.len());
@@ -444,6 +447,7 @@ impl Editor {
             self.message = format!("At most {MAX_WINDOWS} windows can be open");
             return false;
         }
+        self.window_zoomed = false;
         let layout = self.current_layout();
         let minimum = 2 * Layout::Leaf.minimum(axis) + usize::from(axis == Columns);
         if layout.len() != self.windows.len() || layout[self.active_window].span(axis) < minimum {
@@ -492,6 +496,7 @@ impl Editor {
             };
             self.window_focus(self.windows[next].id);
         }
+        self.window_zoomed = false;
         self.layout.remove(index);
         self.windows.remove(index);
         if self.active_window > index {
@@ -500,6 +505,16 @@ impl Editor {
         self.invalidate_window_view();
         self.message = "Window closed; its buffer remains open".into();
         true
+    }
+
+    pub(super) fn window_zoom(&mut self) {
+        if self.windows.len() < 2 {
+            self.message = "Open a split before zooming".into();
+            return;
+        }
+        self.window_zoomed = !self.window_zoomed;
+        self.message.clear();
+        self.invalidate_window_view();
     }
 
     pub(super) fn window_only(&mut self) {
@@ -513,6 +528,7 @@ impl Editor {
         self.save_active_window();
         let mut window = self.windows[self.active_window].clone();
         window.weight = 1;
+        self.window_zoomed = false;
         self.layout = Layout::Leaf;
         self.windows = vec![window];
         self.active_window = 0;
@@ -522,6 +538,7 @@ impl Editor {
     }
 
     pub(super) fn window_equalize(&mut self) {
+        self.window_zoomed = false;
         self.layout.equalize();
         for window in &mut self.windows {
             window.weight = 1;
@@ -534,6 +551,7 @@ impl Editor {
     }
 
     pub(super) fn resize_axis(&mut self, axis: Axis, delta: isize) {
+        self.window_zoomed = false;
         let panes = self.current_layout();
         if panes.len() != self.windows.len()
             || !self.layout.resize(self.active_window, &panes, axis, delta)

@@ -960,3 +960,36 @@ fn tree_draws_guides_and_supports_optional_nerd_font() {
         .unwrap();
     assert_eq!(tree.view(8).unwrap().lines[2], "  test.lua");
 }
+
+#[test]
+fn zoom_preserves_nested_layout_and_cycles_views() {
+    let mut e = editor("first\nsecond");
+    e.command("zoom");
+    assert!(!e.window_zoomed);
+    assert!(e.window_split());
+    e.window_resize(8);
+    assert!(e.split_axis(windows::Axis::Rows));
+    let before = e.current_layout();
+    let ids: Vec<_> = e.windows.iter().map(|w| w.id).collect();
+    e.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL), 30);
+    e.key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE), 30);
+    assert!(e.window_zoomed);
+    assert_eq!(e.current_layout().len(), 1);
+    let mut frame = Vec::new();
+    e.draw_at(&mut frame, 160, 30).unwrap();
+    assert!(String::from_utf8(frame)
+        .unwrap()
+        .contains("Ctrl+W z Restore"));
+    e.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), 30);
+    assert_eq!(e.current_layout()[0].window, 0);
+    for c in " wz".chars() {
+        e.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), 30);
+    }
+    assert_eq!(e.current_layout(), before);
+    assert_eq!(e.windows.iter().map(|w| w.id).collect::<Vec<_>>(), ids);
+    e.lua_command("lua vimacs.window.zoom()");
+    assert!(e.window_zoomed);
+    assert!(e.window_close());
+    assert!(!e.window_zoomed);
+    assert_eq!(e.current_layout().len(), 2);
+}

@@ -285,6 +285,7 @@ struct Editor {
     windows: Vec<Window>,
     layout: windows::Layout,
     active_window: usize,
+    window_zoomed: bool,
     next_window_id: u64,
     suppress_window_sync: bool,
     active_slot: usize,
@@ -362,6 +363,7 @@ impl Editor {
             windows: vec![Window::initial(1)],
             layout: windows::Layout::default(),
             active_window: 0,
+            window_zoomed: false,
             next_window_id: 2,
             suppress_window_sync: false,
             active_slot: 0,
@@ -2970,21 +2972,21 @@ impl Editor {
             "Tab"
         };
         let available = width.saturating_sub(update::VERSION.len() + 3);
-        let full = format!("{switch} Switch | :w Save | Ctrl+W c Close split");
-        let compact = format!("{switch} Next | :w Save | :close");
+        let zoom = if self.window_zoomed {
+            "Restore"
+        } else {
+            "Zoom"
+        };
+        let full = format!("{switch} Switch | :w Save | Ctrl+W c Close split | Ctrl+W z {zoom}");
+        let compact = format!("{switch} Next | :close | :w | :zoom");
+        let hints = if full.len() <= available {
+            &full
+        } else {
+            &compact
+        };
         let message = self.message.as_str();
         if message.is_empty() || message == WELCOME {
-            return if full.len() <= available {
-                full
-            } else {
-                compact
-            };
-        }
-        let room = available.saturating_sub(message.width() + 3);
-        for hint in [&full, &compact] {
-            if hint.len() <= room {
-                return format!("{message}   {hint}");
-            }
+            return hints.clone();
         }
         // The active filename is also shown in the pane status line.
         if message.starts_with(&format!(
@@ -2996,7 +2998,13 @@ impl Editor {
             self.active_slot + 1,
             self.slots.len()
         )) {
-            return compact;
+            return hints.clone();
+        }
+        let room = available.saturating_sub(message.width() + 3);
+        for hint in [&full, &compact] {
+            if hint.len() <= room {
+                return format!("{message}   {hint}");
+            }
         }
         self.message.clone()
     }

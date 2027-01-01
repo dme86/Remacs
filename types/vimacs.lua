@@ -143,6 +143,8 @@ function vimacs.window.close(id) end
 function vimacs.window.only(id) end
 function vimacs.window.resize(delta) end
 function vimacs.window.equalize() end
+---Toggle the focused pane between maximized and its original split layout.
+function vimacs.window.zoom() end
 vimacs.plugins = {}
 ---@param specs table<string,VimacsPlugin>
 ---@param lock? table<string,string>

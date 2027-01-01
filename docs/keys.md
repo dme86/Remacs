@@ -63,6 +63,7 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Grow / shrink height | **`SPC w +`** / **`SPC w -`**, or **`Ctrl+W +`** / **`Ctrl+W -`** |
 | Focus left / right window | **`SPC w h` / `SPC w l`**, or **`Ctrl+W h` / `Ctrl+W l`** |
 | Next / previous window | **Tab** cycles forward when the tree is hidden; **`SPC w w` / `SPC w W`**, **`Ctrl+W w` / `Ctrl+W W`**; **`Ctrl+X o`** cycles |
+| Maximize split / restore layout | **`Ctrl+W z`**, **`SPC w z`** or **`:zoom`** |
 | Close window / keep only this window | **`SPC w c` / `SPC w o`**, **`Ctrl+W c` / `Ctrl+W o`**, or **`Ctrl+X 0` / `Ctrl+X 1`** |
 | Grow / shrink window; equal widths | **`SPC w >` / `SPC w <`**; **`SPC w =`** (also **`Ctrl+W`** variants) |
 | Fuzzy file search | **`SPC f /`** or **`:find`** |

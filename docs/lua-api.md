@@ -336,6 +336,7 @@ vimacs.window.hsplit("notes.txt")      -- open a file in the lower view
 vimacs.window.split("notes.txt")       -- open a file in the new view
 vimacs.window.focus(current)           -- focus a stable window ID
 vimacs.window.close(current)           -- close one view, retain its buffer
+vimacs.window.zoom()                   -- toggle maximization, preserving split sizes (main after 0.4.0)
 vimacs.window.only()                   -- keep only the focused view
 vimacs.window.resize(5)                -- grow focused view by five columns
 vimacs.window.resize(-5)               -- shrink focused view by five columns
@@ -359,7 +360,7 @@ preserves views and shows the focused window when space is limited.
 
 The default commands are `window_split`, `window_hsplit`, `window_up`,
 `window_down`, `window_taller`, `window_shorter`, `window_next`, `window_previous`,
-`window_left`, `window_right`, `window_close`, `window_only`, `window_grow`,
+`window_left`, `window_right`, `window_close`, `window_only`, `window_zoom`, `window_grow`,
 `window_shrink` and `window_equalize`. They are bound under `<leader> w` and
 `ctrl-w` in Normal mode. Global Emacs-style aliases are `ctrl-x 2`, `ctrl-x 3`, `ctrl-x o`,
 `ctrl-x 0` and `ctrl-x 1`. The command aliases `split` / `sp` and `vsplit` / `vs` accept an optional
