@@ -11,6 +11,7 @@ pub enum Position {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
+    pub commands: usize,
     pub rows: usize,
     pub position: Position,
     pub docs: bool,
@@ -24,6 +25,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            commands: 6,
             rows: 10,
             position: Position::Auto,
             docs: true,
@@ -39,8 +41,9 @@ impl Default for Settings {
 pub const OPTIONS: &[(&str, &str)] = &[
     (
         "popup",
-        "rows position docs kinds trigger preview finder-rows finder reset",
+        "commands rows position docs kinds trigger preview finder-rows finder reset",
     ),
+    ("popup commands", "3 6 8 12 off"),
     ("popup rows", "5 8 10 15 20"),
     ("popup position", "auto above below"),
     ("popup docs", "on off"),
@@ -56,6 +59,11 @@ impl Settings {
         let parts: Vec<_> = args.split_whitespace().collect();
         match parts.as_slice() {
             [] => {}
+            ["commands", "off"] => self.commands = 0,
+            ["commands", n] => match n.parse() {
+                Ok(n @ 1..=12) => self.commands = n,
+                _ => return "Use :popup commands 1–12 or off".into(),
+            },
             ["reset"] => *self = Self::default(),
             ["rows", n] => match n.parse() {
                 Ok(n @ 1..=30) => self.rows = n,
@@ -93,7 +101,7 @@ impl Settings {
             self.trigger.to_string()
         };
         format!(
-            "{} rows {:?} · docs {} · kinds {} · trigger {} · finder {} {} · preview {}",
+            "{} rows {:?} · docs {} · kinds {} · trigger {} · finder {} {} · preview {} · : {}",
             self.rows,
             self.position,
             flag(self.docs),
@@ -101,7 +109,8 @@ impl Settings {
             trigger,
             self.anchor,
             self.finder_rows,
-            flag(self.preview)
+            flag(self.preview),
+            self.commands
         )
     }
 

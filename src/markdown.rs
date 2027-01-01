@@ -275,6 +275,9 @@ impl Editor {
                 queue!(output, MoveTo(rect.x as u16, y as u16), ResetColor)?;
                 output.write_all(&bytes)?;
                 std::mem::swap(old, &mut bytes);
+                screen
+                    .completion
+                    .invalidate_underpaint(rect.x, y, rect.width);
                 screen.finder.invalidate_underpaint(rect.x, y, rect.width);
                 screen.terminal.invalidate_underpaint(rect.x, y, rect.width);
             }

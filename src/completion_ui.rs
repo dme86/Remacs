@@ -170,26 +170,55 @@ impl Cache {
         labels: &[String],
         selected: usize,
     ) -> io::Result<()> {
+        self.paint_list(output, rect, labels, Some(selected), false)
+    }
+    pub fn paint_commands(
+        &mut self,
+        output: &mut impl Write,
+        rect: Rect,
+        labels: &[String],
+        selected: Option<usize>,
+    ) -> io::Result<()> {
+        self.paint_list(output, rect, labels, selected, true)
+    }
+    fn paint_list(
+        &mut self,
+        output: &mut impl Write,
+        rect: Rect,
+        labels: &[String],
+        choice: Option<usize>,
+        commands: bool,
+    ) -> io::Result<()> {
         if rect.width < 4 || rect.height < 3 {
             return Ok(());
         }
         self.painted.resize_with(rect.height, || None);
         let interior = rect.width - 2;
         let available = rect.height - 2;
-        let selected = selected.min(labels.len().saturating_sub(1));
+        let selected = choice.unwrap_or(0).min(labels.len().saturating_sub(1));
         let start = selected
             .saturating_add(1)
             .saturating_sub(available)
             .min(labels.len().saturating_sub(available));
         for (row, painted) in self.painted.iter_mut().enumerate() {
             let (line, style) = if row == 0 {
-                (format!("╭{}╮", "─".repeat(interior)), Style::Border)
+                let title = if !commands {
+                    ""
+                } else if interior >= 39 {
+                    "─ Commands · ↑↓ choose · Tab complete "
+                } else {
+                    "─ Commands "
+                };
+                (
+                    format!("╭{title}{}╮", "─".repeat(interior - title.width())),
+                    Style::Border,
+                )
             } else if row == rect.height - 1 {
                 (format!("╰{}╯", "─".repeat(interior)), Style::Border)
             } else {
                 let index = start + row - 1;
                 let entry = labels.get(index);
-                let active = entry.is_some() && index == selected;
+                let active = choice.is_some() && entry.is_some() && index == selected;
                 let label = entry.map_or_else(String::new, |label| {
                     format!("{} {label}", if active { '›' } else { ' ' })
                 });

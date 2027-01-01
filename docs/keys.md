@@ -133,10 +133,15 @@ terminals retain their own key handling.
 
 ## Command suggestions
 
-Type `:` to see live command names, including your Lua commands. Keep typing to
-filter by prefix, use ↑/↓ to select, Tab to complete, Enter to run or Esc to
-cancel. Without a selection Enter runs exactly what you typed. Try `:plugins `
-or `:md images ` with a trailing space for subcommands.
+Press **:** to open a small command menu above the input line. Type a few
+letters in order. For example, `:plg` finds `:plugins`. Press **Tab** to fill
+in the name, then **Enter** to run it. Exact names and prefixes rank first.
+The menu also includes commands registered by your Lua configuration.
+
+Use **↑/↓** to select a result and **Enter** to run it, or **Esc** to cancel.
+Without an explicit selection, Enter runs the text you typed. Add a space
+after `:plugins`, `:md` or `:popup` to explore subcommands. Try `:md img kt`
+and press Tab to complete `:md images kitty`.
 
 ## Popup preferences
 
@@ -147,6 +152,7 @@ space and switches sides when the preferred side cannot fit a single entry.
 
 | Command | Values | Default |
 | --- | --- | --- |
+| `:popup commands` | 1–12 command hints above `:`, or `off` | 6 |
 | `:popup rows` | 1–30 visible suggestions | 10 |
 | `:popup position` | `auto`, `above`, `below` the cursor | auto |
 | `:popup docs` | Completion documentation and snippet preview, `on` or `off` | on |

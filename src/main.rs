@@ -2,6 +2,7 @@
 mod bufferline;
 mod clipboard;
 mod code_tools;
+mod command_panel;
 mod completion;
 mod completion_ui;
 mod diagnostics;
@@ -2434,41 +2435,6 @@ impl Editor {
         self.prompt = Some(Prompt::Command(String::new()));
     }
 
-    fn command_matches(&self, input: &str) -> Vec<&str> {
-        let prefix = input.trim_start();
-        let mut matches: Vec<_> = self
-            .command_names
-            .iter()
-            .map(String::as_str)
-            .filter(|name| name.starts_with(prefix))
-            .collect();
-        if let Some(exact) = matches.iter().position(|name| *name == prefix) {
-            matches[..=exact].rotate_right(1);
-        }
-        matches
-    }
-
-    fn command_label(&self, input: &str) -> String {
-        let matches = self.command_matches(input);
-        let mut label = format!(":{input}");
-        if !matches.is_empty() {
-            label.push_str("   Tab · ↑↓  ");
-            for (i, name) in matches
-                .iter()
-                .enumerate()
-                .skip(self.command_choice.unwrap_or(0))
-                .take(6)
-            {
-                if self.command_choice == Some(i) {
-                    label.push('›');
-                }
-                label.push_str(name);
-                label.push_str("  ");
-            }
-        }
-        label
-    }
-
     fn command(&mut self, command: &str) {
         let command = command.trim();
         if !command.is_empty() && command.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -2596,7 +2562,7 @@ impl Editor {
             Prompt::Command(mut command) => match key.code {
                 KeyCode::Down | KeyCode::Up | KeyCode::BackTab => {
                     let count = self.command_matches(&command).len();
-                    if count > 0 {
+                    if count > 0 && self.popups.commands > 0 {
                         self.command_choice = Some(match (key.code, self.command_choice) {
                             (KeyCode::Down, None) => 0,
                             (KeyCode::Down, Some(i)) => (i + 1) % count,
@@ -3196,7 +3162,15 @@ impl Editor {
         if completion_rect.is_none() && self.completion_menu.is_some() {
             self.dismiss_completion();
         }
-        if let Some(old) = self.screen.completion.set_rect(completion_rect) {
+        let command_panel = self.command_panel(cols, rows);
+        if command_panel.is_none() {
+            self.command_choice = None;
+        }
+        let overlay = command_panel.as_ref().map(|p| p.0).or(completion_rect);
+        if let Some(old) = self.screen.completion.set_rect(overlay) {
+            if preview.is_some_and(|p| old.x as usize + old.width > p.x) {
+                self.screen.preview.clear();
+            }
             for y in old.y as usize..old.y as usize + old.height {
                 if let Some(line) = self.screen.lines.get_mut(y) {
                     *line = None;
@@ -3611,7 +3585,11 @@ impl Editor {
             }
         }
         if let Some(rect) = preview {
-            self.paint_markdown(output, rect, finder_rect.is_some() || popup_rect.is_some())?;
+            self.paint_markdown(
+                output,
+                rect,
+                command_panel.is_some() || finder_rect.is_some() || popup_rect.is_some(),
+            )?;
         }
         if show_buffers {
             self.paint_bufferline(output, width, rows - 1)?;
@@ -3622,7 +3600,7 @@ impl Editor {
                 Some(Prompt::Rename(name)) => format!("Rename {} → {name}", self.symbol()),
                 Some(Prompt::SaveAs(name)) => format!("Save file: {name}"),
                 Some(Prompt::Open(name)) => format!("Find file: {name}"),
-                Some(Prompt::Command(command)) => self.command_label(command),
+                Some(Prompt::Command(command)) => format!(":{command}"),
                 Some(Prompt::Search(search)) => search.label(),
                 Some(Prompt::Quit) => format!(
                     "Discard unsaved changes in {} buffer(s) and quit? (y/n)", self.dirty_buffers()
@@ -3701,7 +3679,11 @@ impl Editor {
                 self.screen.message = Some(footer);
             }
         }
-        if let (Some(rect), Some(menu)) = (completion_rect, self.completion_menu.as_ref()) {
+        if let Some((rect, labels, choice)) = command_panel {
+            self.screen
+                .completion
+                .paint_commands(output, rect, &labels, choice)?;
+        } else if let (Some(rect), Some(menu)) = (completion_rect, self.completion_menu.as_ref()) {
             self.screen
                 .completion
                 .paint(output, rect, &menu.labels, menu.selected)?;
