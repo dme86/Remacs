@@ -41,15 +41,61 @@ local function name_of(path)
   return path:match("([^/]+)/*$") or path
 end
 
+local defaults = {
+  vertical = "right", horizontal = "below", vertical_key = "v", horizontal_key = "s",
+  icons = "unicode", guides = true,
+}
+tree.options = tree.options or defaults
+
+local function configure(opts)
+  local next = {}
+  for key, value in pairs(defaults) do
+    next[key] = tree.options[key]
+    if next[key] == nil then next[key] = value end
+  end
+  for key, value in pairs(opts) do
+    assert(defaults[key] ~= nil, "Unknown tree option: " .. tostring(key))
+    next[key] = value
+  end
+  assert(next.vertical == "right" or next.vertical == "left", "vertical expects right or left")
+  assert(next.horizontal == "above" or next.horizontal == "below", "horizontal expects above or below")
+  assert(next.icons == "unicode" or next.icons == "nerd" or next.icons == "none", "icons expects unicode, nerd or none")
+  assert(type(next.guides) == "boolean", "guides expects a boolean")
+  assert(next.vertical_key ~= next.horizontal_key, "Split keys must differ")
+  for _, key in ipairs({next.vertical_key, next.horizontal_key}) do
+    assert(type(key) == "string" and utf8.len(key) == 1 and not key:find("[%c%s]"), "Expected one printable split key")
+    assert(not ("/fjkghlGr.q"):find(key, 1, true), "Tree navigation already uses " .. key)
+  end
+  tree.options = next
+end
+
+-- Portable symbol, Nerd Font glyph, foreground.
+local folder = {"▸", "", "#d9bd60"}
+local opened = {"▾", "", "#d9bd60"}
+local generic = {"·", "", "#abb2bf"}
+local kinds = {
+  lua={"●","","#78b9ed"}, rs={"⚙","","#ef956e"}, py={"◆","","#eaca70"},
+  js={"JS","","#ead56c"}, ts={"TS","","#68abe8"}, go={"◇","","#69ced6"},
+  md={"M","","#a8c6e7"}, json={"{}","","#dcc66e"}, toml={"≡","","#dc9572"},
+  yaml={"≡","","#cf8ada"}, sh={"$","","#98c379"}, html={"<>","","#ef8d64"},
+  css={"#","","#78b9ed"}, png={"▧","","#c890ed"}, gitignore={"±","","#ed8869"},
+  lock={"▪","","#9096a8"}, txt={"≡","","#abb2bf"}, c={"C","","#78b9ed"},
+}
+kinds.yml, kinds.jsx, kinds.tsx = kinds.yaml, kinds.js, kinds.ts
+kinds.jpg, kinds.jpeg, kinds.svg, kinds.webp = kinds.png, kinds.png, kinds.png, kinds.png
+kinds.bash, kinds.zsh = kinds.sh, kinds.sh
+
 local function refresh_tree()
   local previous = tree.nodes[tree.selected] and tree.nodes[tree.selected].path
   local nodes = {}
 
-  local function walk(directory, depth)
+  local function walk(directory, depth, prefix)
     if depth > MAX_SEARCH_DEPTH or #nodes >= MAX_NODES then return end
     local ok, entries = pcall(vimacs.fs.list, directory)
     if not ok then return end
-    for _, entry in ipairs(entries) do
+    local last = #entries
+    while last > 0 and not tree.show_hidden and entries[last].name:sub(1,1) == "." do last = last - 1 end
+    for i, entry in ipairs(entries) do
       if #nodes >= MAX_NODES then return end
       if tree.show_hidden or entry.name:sub(1, 1) ~= "." then
         nodes[#nodes + 1] = {
@@ -57,15 +103,16 @@ local function refresh_tree()
           path = entry.path,
           dir = entry.is_dir,
           depth = depth,
+          guide = depth == 0 and "" or prefix .. (i == last and "└ " or "├ "),
         }
         if entry.is_dir and tree.expanded[entry.path] then
-          walk(entry.path, depth + 1)
+          walk(entry.path, depth + 1, depth == 0 and "" or prefix .. (i == last and "  " or "│ "))
         end
       end
     end
   end
 
-  walk(tree.root, 0)
+  walk(tree.root, 0, "")
   tree.nodes = nodes
   tree.selected = math.max(1, math.min(tree.selected, #nodes))
   if previous then
@@ -182,6 +229,7 @@ local function cancel_search()
 end
 
 function tree.setup(root)
+  if type(root) == "table" then return configure(root) end
   if tree.initialized and tree.root == root then return end
   tree.initialized = true
   tree.root = root
@@ -226,10 +274,10 @@ end
 
 function tree.on_key(key)
   local action = "open"
-  if key == "ctrl-v" or (not tree.searching and key == "v") then
-    action = "vsplit"
-  elseif key == "ctrl-s" or (not tree.searching and key == "s") then
-    action = "split"
+  if key == "ctrl-v" or (not tree.searching and key == tree.options.vertical_key) then
+    action = tree.options.vertical == "left" and "left" or "vsplit"
+  elseif key == "ctrl-s" or (not tree.searching and key == tree.options.horizontal_key) then
+    action = tree.options.horizontal == "above" and "above" or "split"
   end
   if tree.searching then
     if key == "esc" then
@@ -324,21 +372,22 @@ function tree.render(height)
   end
   if searching then tree.search_top = top else tree.top = top end
 
-  local rows = {}
+  local rows, styles = {}, {}
   for row = 1, height do
     local node = nodes[top + row - 1]
     if node then
       if searching then
         rows[row] = "  " .. node.name
       else
-        local indent = string.rep("  ", math.min(node.depth, 24))
-        local symbol
-        if node.dir then
-          symbol = tree.expanded[node.path] and "▾ " or "▸ "
-        else
-          symbol = "  "
-        end
-        rows[row] = indent .. symbol .. node.name .. (node.dir and "/" or "")
+        local opts = tree.options
+        local guide = opts.guides and node.guide or string.rep("  ", node.depth)
+        local ext = node.name:lower():match("%.([^.]+)$")
+        local kind = node.dir and (tree.expanded[node.path] and opened or folder) or kinds[ext] or generic
+        local icon = opts.icons == "none" and "" or kind[opts.icons == "nerd" and 2 or 1] .. " "
+        local label = node.name:gsub("%c", "?") .. (node.dir and "/" or "")
+        local tint = node.dir and "#e6b673" or (node.name:lower():match("^readme") and "#e7a65a" or nil)
+        rows[row] = guide .. icon .. label
+        styles[row] = {guide, icon, kind[3], tint}
       end
     else
       rows[row] = ""
@@ -353,7 +402,7 @@ function tree.render(height)
   if searching then
     title = " FIND / " .. tree.query .. " [" .. #tree.results .. "]"
   else
-    title = " FILES  " .. name_of(tree.root)
+    title = " FILES  " .. name_of(tree.root):gsub("%c", "?")
   end
   local search_matches = {}
   if searching then
@@ -363,6 +412,9 @@ function tree.render(height)
   end
   return {
     rows = rows,
+    styles = styles,
+    hint = tree.options.vertical_key .. " " .. tree.options.vertical .. "  " ..
+           tree.options.horizontal_key .. " " .. tree.options.horizontal,
     selected = selected_row,
     root_name = name_of(tree.root),
     title = title,
@@ -382,6 +434,8 @@ vimacs.keymap.set("normal", "<leader> o p", "tree")
 vimacs.keymap.set("normal", "<leader> f t", "tree")
 
 
+vimacs.commands.add("file_picker", function() vimacs.core("tree_popup") end)
+vimacs.keymap.set("normal", "<leader> f f", "file_picker")
 vimacs.commands.add("find", function() vimacs.core("tree_find") end)
 vimacs.keymap.set("normal", "<leader> f /", "find")
 

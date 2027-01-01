@@ -140,6 +140,26 @@ Focus moves to the new pane. An already open file uses its existing buffer,
 including unsaved edits. In the file finder use **Ctrl+V** or **Ctrl+S**
 respectively, so typing plain v and s still filters the results.
 
+### Customize the tree
+
+In your `init.lua`, choose where the new pane appears and which keys open it.
+This example puts new panes on the left or above and uses Nerd Font icons.
+
+```lua
+require("vimacs.tree").setup {
+  vertical = "left",       -- default "right"
+  horizontal = "above",    -- default "below"
+  vertical_key = "v",
+  horizontal_key = "s",
+  icons = "nerd",          -- "unicode" (default), "nerd", "none"
+  guides = true,
+}
+```
+
+For `nerd`, select a Nerd Font in your terminal. Use `unicode` if you see
+empty squares. Choose two distinct printable keys for the tree. Finder
+shortcuts stay **Ctrl+V** and **Ctrl+S** and follow the same directions.
+
 The tree is implemented in **plugins/tree.lua** and executed by the shared
 Lua 5.4 runtime (mlua). Rust provides filesystem metadata (`vimacs.fs.list`),
 paints the sidebar, and processes file-open actions. `:reload tree` loads changes
@@ -147,7 +167,13 @@ to its runtime file while preserving the project's navigation state.
 
 ### Fuzzy file finding in the tree
 
-Use **SPC f /** or **`:find`** in Normal mode to search project files.
+Press **Leader f f** to search project files in a floating window with a
+preview. Your sidebar stays as it was. Type part of a path, move with the
+arrows and press **Enter** to open, **Ctrl+V** for a vertical split or
+**Ctrl+S** for a horizontal split. **Esc** cancels. Use **Ctrl+X Ctrl+F**
+or `:e path` for direct path entry, including new files.
+
+Use **SPC f /** or **`:find`** to open the sidebar and search.
 On wide terminals the results appear on the left, above the search field.
 Use the arrows to preview the selected file on the right. Vimacs reads at
 most 64 KiB from disk and highlights the first visible lines. The preview

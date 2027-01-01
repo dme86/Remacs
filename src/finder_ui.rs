@@ -387,7 +387,7 @@ impl Cache {
                         finder.total_matches
                     ),
                     PickerKind::Files => format!(
-                        "  {} matches · {} indexed · Enter open · Ctrl+V right · Ctrl+S below · Esc cancel",
+                        "  {} matches · {} indexed · Enter open · Ctrl+V vertical · Ctrl+S horizontal · Esc cancel",
                         finder.total_matches, finder.scanned
                     ),
                     PickerKind::Diagnostics => format!(

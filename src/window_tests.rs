@@ -877,3 +877,86 @@ fn tree_split_failure_keeps_layout_and_focus() {
         e.screen.size = Some((35, 30));
     }
 }
+
+#[test]
+fn tree_and_leader_picker_respect_configured_split_positions() {
+    for (key, picker) in [('a', false), ('b', false), ('v', true), ('s', true)] {
+        let project = Project::new();
+        let target = project.file("unique.lua", "return true");
+        let mut e = editor("first");
+        e.doc.insert('!');
+        e.lua
+            .eval(
+                r#"require("vimacs.tree").setup {
+            vertical="left",horizontal="above",vertical_key="a",horizontal_key="b"
+        }"#,
+            )
+            .unwrap();
+        let mut tree = TreePlugin::new(e.lua.clone(), &project.0).unwrap();
+        if !picker {
+            tree.toggle().unwrap();
+        }
+        e.tree = Some(tree);
+        if picker {
+            for c in " ffuniq".chars() {
+                e.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), 30);
+            }
+            assert!(!e.tree.as_ref().unwrap().visible);
+            assert_eq!(
+                e.tree
+                    .as_ref()
+                    .unwrap()
+                    .view(10)
+                    .unwrap()
+                    .finder
+                    .unwrap()
+                    .query,
+                "uniq"
+            );
+        }
+        let old = e.windows[0].id;
+        e.key(
+            KeyEvent::new(
+                KeyCode::Char(key),
+                if picker {
+                    KeyModifiers::CONTROL
+                } else {
+                    KeyModifiers::NONE
+                },
+            ),
+            30,
+        );
+        assert_eq!(e.windows.len(), 2, "{key} {}", e.message);
+        assert_eq!(e.active_window, 0);
+        assert_eq!(e.windows[1].id, old);
+        assert_eq!(e.doc.path.as_ref(), Some(&target));
+        let layout = e.current_layout();
+        assert_eq!(layout[1].x > layout[0].x, matches!(key, 'a' | 'v'));
+        e.window_focus(old);
+        assert!(e.doc.dirty);
+        assert_eq!(e.doc.line().iter().collect::<String>(), "!first");
+    }
+}
+
+#[test]
+fn tree_draws_guides_and_supports_optional_nerd_font() {
+    let project = Project::new();
+    std::fs::create_dir(project.0.join("src")).unwrap();
+    project.file("src/main.rs", "");
+    project.file("src/test.lua", "");
+    let e = editor("");
+    let tree = TreePlugin::new(e.lua.clone(), &project.0).unwrap();
+    tree.on_key("l").unwrap();
+    let v = tree.view(8).unwrap();
+    assert!(v.lines[1].starts_with("├ "));
+    assert!(v.lines[2].starts_with("└ "));
+    assert_ne!(v.styles[1].color, v.styles[2].color);
+    e.lua
+        .eval("require('vimacs.tree').setup{icons='nerd'}")
+        .unwrap();
+    assert!(tree.view(8).unwrap().lines[2].contains(''));
+    e.lua
+        .eval("require('vimacs.tree').setup{icons='none',guides=false}")
+        .unwrap();
+    assert_eq!(tree.view(8).unwrap().lines[2], "  test.lua");
+}

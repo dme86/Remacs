@@ -606,12 +606,18 @@ impl Editor {
             }
             "window_equalize" => self.window_equalize(),
             "tree.toggle" | "tree_toggle" => self.toggle_tree(),
-            "tree_find" => {
+            "tree_find" | "tree_popup" => {
+                let standalone =
+                    name == "tree_popup" && !self.tree.as_ref().is_some_and(|t| t.visible);
                 if !self.tree.as_ref().is_some_and(|t| t.visible) {
                     self.toggle_tree();
                 }
                 if let Some(tree) = self.tree.as_mut().filter(|t| t.visible) {
                     tree.focus();
+                    if standalone {
+                        tree.visible = false;
+                        self.message.clear();
+                    }
                     self.tree_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
                 }
             }

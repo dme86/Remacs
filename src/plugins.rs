@@ -11,7 +11,7 @@ use crate::lua_runtime::LuaRuntime;
 pub enum TreeAction {
     None,
     Open(PathBuf),
-    Split(PathBuf, crate::windows::Axis),
+    Split(PathBuf, crate::windows::Axis, bool),
     Editor,
     Close,
 }
@@ -25,7 +25,17 @@ pub struct FinderView {
     pub scanned: usize,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct TreeStyle {
+    pub guide: String,
+    pub icon: String,
+    pub color: [u8; 3],
+    pub label: Option<[u8; 3]>,
+}
+
 pub struct TreeView {
+    pub styles: Vec<TreeStyle>,
+    pub hint: String,
     pub title: String,
     pub lines: Vec<String>,
     /// 1-based index in the *visible* rows, or 0 when nothing is selected.
@@ -96,13 +106,14 @@ impl TreePlugin {
             "open" => Ok(TreeAction::Open(PathBuf::from(
                 value.get::<String>("path")?,
             ))),
-            "vsplit" | "split" => Ok(TreeAction::Split(
+            "vsplit" | "split" | "left" | "above" => Ok(TreeAction::Split(
                 PathBuf::from(value.get::<String>("path")?),
-                if action == "vsplit" {
+                if matches!(action.as_str(), "vsplit" | "left") {
                     crate::windows::Axis::Columns
                 } else {
                     crate::windows::Axis::Rows
                 },
+                matches!(action.as_str(), "left" | "above"),
             )),
             "editor" => Ok(TreeAction::Editor),
             "close" => Ok(TreeAction::Close),
@@ -154,7 +165,25 @@ impl TreePlugin {
         } else {
             None
         };
+        let mut styles = Vec::new();
+        if let Some(table) = result.get::<Option<Table>>("styles")? {
+            for item in table.sequence_values::<Table>().take(lines.len()) {
+                let item = item?;
+                styles.push(TreeStyle {
+                    guide: item.get(1)?,
+                    icon: item.get(2)?,
+                    color: crate::number_style::parse_rgb(&item.get::<String>(3)?)
+                        .unwrap_or([174, 179, 194]),
+                    label: item
+                        .get::<Option<String>>(4)?
+                        .as_deref()
+                        .and_then(crate::number_style::parse_rgb),
+                });
+            }
+        }
         Ok(TreeView {
+            styles,
+            hint: result.get("hint").unwrap_or_default(),
             title: result
                 .get::<String>("title")
                 .unwrap_or_else(|_| format!(" FILES  {root}")),

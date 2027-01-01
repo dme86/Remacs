@@ -187,6 +187,7 @@ struct ScreenCache {
 
 #[derive(Clone, PartialEq, Eq)]
 struct SidebarPaint {
+    style: Option<plugins::TreeStyle>,
     text: String,
     active: bool,
     focused: bool,
@@ -1793,7 +1794,7 @@ impl Editor {
                 self.message = format!("Tree plugin error: {error}");
             } else if tree.visible {
                 self.message =
-                    "Tree: / or f fuzzy find  j/k move  Enter open  v right  s below  Tab/Esc editor".into();
+                    "Tree: / or f fuzzy find  j/k move  Enter open  Tab/Esc editor".into();
             }
             self.tree = Some(tree);
         }
@@ -1836,6 +1837,13 @@ impl Editor {
             }
             None => return,
         };
+        if let Some(tree) = self.tree.as_mut().filter(|tree| !tree.visible) {
+            if key.code == KeyCode::Esc
+                || matches!(action, TreeAction::Open(_) | TreeAction::Split(..))
+            {
+                tree.leave();
+            }
+        }
         match action {
             TreeAction::None => {}
             TreeAction::Editor => {
@@ -1848,7 +1856,9 @@ impl Editor {
                     tree.close();
                 }
             }
-            TreeAction::Split(path, axis) => self.open_in_window(path, Some(axis)),
+            TreeAction::Split(path, axis, before) => {
+                self.open_in_window(path, Some((axis, before)))
+            }
             TreeAction::Open(path) => {
                 self.open_in_window(path.clone(), None);
                 if self
@@ -2298,7 +2308,7 @@ impl Editor {
         self.open_in_window(PathBuf::from(name), None);
     }
 
-    fn open_in_window(&mut self, path: PathBuf, split: Option<windows::Axis>) {
+    fn open_in_window(&mut self, path: PathBuf, split: Option<(windows::Axis, bool)>) {
         // Load first so an unreadable file never leaves an extra pane.
         let existing = self.named_slot(&path);
         let loaded = if existing.is_none() {
@@ -2312,7 +2322,7 @@ impl Editor {
         } else {
             None
         };
-        if split.is_some_and(|axis| !self.split_axis(axis)) {
+        if split.is_some_and(|(axis, before)| !self.split_positioned(axis, before)) {
             return;
         }
         if let Some(index) = existing {
@@ -3196,6 +3206,7 @@ impl Editor {
                     };
                     let active = y > 0 && y == view.selected;
                     let cell = SidebarPaint {
+                        style: y.checked_sub(1).and_then(|i| view.styles.get(i)).cloned(),
                         text,
                         active,
                         focused,
@@ -3235,12 +3246,34 @@ impl Editor {
                             b: 194,
                         }
                     };
+                    queue!(output, MoveTo(0, y as u16), SetBackgroundColor(background),)?;
+                    let mut remaining = sidebar_width.saturating_sub(1);
+                    let mut label = cell.text.as_str();
+                    let mut tint = foreground;
+                    if let Some(style) = &cell.style {
+                        for (part, [r, g, b]) in
+                            [(&style.guide, [95, 99, 111]), (&style.icon, style.color)]
+                        {
+                            let Some(rest) = label.strip_prefix(part) else {
+                                break;
+                            };
+                            let width = remaining.min(UnicodeWidthStr::width(part.as_str()));
+                            queue!(
+                                output,
+                                SetForegroundColor(Color::Rgb { r, g, b }),
+                                Print(fit_cells(part, width))
+                            )?;
+                            remaining -= width;
+                            label = rest;
+                        }
+                        if let Some([r, g, b]) = style.label {
+                            tint = Color::Rgb { r, g, b };
+                        }
+                    }
                     queue!(
                         output,
-                        MoveTo(0, y as u16),
-                        SetBackgroundColor(background),
-                        SetForegroundColor(foreground),
-                        Print(fit_cells(&cell.text, sidebar_width.saturating_sub(1))),
+                        SetForegroundColor(tint),
+                        Print(fit_cells(label, remaining)),
                         ResetColor,
                         SetForegroundColor(Color::Rgb {
                             r: 82,
@@ -3600,7 +3633,11 @@ impl Editor {
                     format!("HELP  Alt+↑↓ Scroll{overloads} · Ctrl+G Dismiss")
                 }
                 None if self.tree.as_ref().is_some_and(|tree| tree.focused) =>
-                    "TREE  / or f Find  j/k Move  Enter Open  v Right  s Below  . Hidden  r Refresh  Tab/Esc Editor  q Close".into(),
+                    if tree_view.as_ref().is_some_and(|v| v.finder.is_some()) {
+                        "FILES  ↑↓ Choose  Enter Open  Ctrl+V Vertical  Ctrl+S Horizontal  Esc Cancel".into()
+                    } else {
+                        format!("TREE  / or f Find  j/k Move  Enter Open  {}  . Hidden  r Refresh  Tab/Esc Editor  q Close",tree_view.as_ref().map_or("",|v| v.hint.as_str()))
+                    },
                 None => match self.sequence {
                     Sequence::MarkSet => "m → a-z File mark | A-Z Global mark".into(),
                     Sequence::MarkLine => "' → mark (first nonblank on line)".into(),
@@ -6093,7 +6130,9 @@ mod tests {
         press(&mut editor, KeyCode::Char('f'));
         assert!(paint(&mut editor).contains(", f → /  f  s  t"));
         press(&mut editor, KeyCode::Char('f'));
-        assert!(matches!(editor.prompt, Some(Prompt::Open(_))));
+        assert!(editor.prompt.is_none());
+        assert!(paint(&mut editor).contains("FIND FILES"));
+        assert!(!editor.tree.as_ref().unwrap().visible);
         press(&mut editor, KeyCode::Esc);
         editor.command("leader SPC");
         assert!(paint(&mut editor).contains("SPC b s"));
@@ -6105,8 +6144,10 @@ mod tests {
         for key in [' ', 'f', 'f'] {
             press(&mut editor, KeyCode::Char(key));
         }
-        assert!(matches!(editor.prompt, Some(Prompt::Open(_))));
-        editor.prompt = None;
+        assert!(editor.prompt.is_none());
+        assert!(paint(&mut editor).contains("FIND FILES"));
+        assert!(!editor.tree.as_ref().unwrap().visible);
+        press(&mut editor, KeyCode::Esc);
         for key in [' ', 'f', 's'] {
             press(&mut editor, KeyCode::Char(key));
         }

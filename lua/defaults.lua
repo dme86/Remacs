@@ -113,7 +113,7 @@ for keys, name in pairs({
 }) do bind("global", keys, name) end
 
 for keys, name in pairs({
-  ["<leader> f f"] = "open_prompt", ["<leader> f s"] = "save",
+  ["<leader> f s"] = "save",
   ["<leader> b b"] = "buffer_picker", ["<leader> b n"] = "buffer_next",
   ["<leader> b p"] = "buffer_previous", ["<leader> b l"] = "buffer_last",
   ["<leader> b d"] = "buffer_close", ["<leader> b s"] = "save_all",

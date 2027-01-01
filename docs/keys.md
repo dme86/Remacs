@@ -48,7 +48,8 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Delete character / line | **`x` / `dd`** |
 | Yank line / paste after / paste before | **`yy` / `p` / `P`** (system clipboard shared with other apps) |
 | Undo / redo | **`u` / `Ctrl+R`** |
-| Open file in a buffer | **`SPC f f`** (or select in tree) |
+| Floating file finder | **`SPC f f`** |
+| Open or create by path | **`Ctrl+X Ctrl+F`** or **`:e path`** |
 | Switch buffers (searchable picker) | **`Ctrl+P`** or **`SPC b b`** |
 | Next / previous buffer | **`Alt+n`** / **`Alt+p`**, **`Ctrl+PageDown`** / **`Ctrl+PageUp`** or `SPC b n/p` |
 | Focus split left / down / up / right | Hold **Alt** and press **h / j / k / l** |
@@ -65,7 +66,7 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Close window / keep only this window | **`SPC w c` / `SPC w o`**, **`Ctrl+W c` / `Ctrl+W o`**, or **`Ctrl+X 0` / `Ctrl+X 1`** |
 | Grow / shrink window; equal widths | **`SPC w >` / `SPC w <`**; **`SPC w =`** (also **`Ctrl+W`** variants) |
 | Fuzzy file search | **`SPC f /`** or **`:find`** |
-| Open selected file on the right / below | **v / s** in the tree or **Ctrl+V / Ctrl+S** in the file finder |
+| Open in a vertical / horizontal split | **v / s** in the tree or **Ctrl+V / Ctrl+S** in the file finder |
 | Toggle project file tree | **`SPC o p`**, **`SPC f t`** or **`Ctrl+N`** |
 | Floating LazyGit (Lua toggleterm plugin) | **`SPC g`** |
 | Floating project shell | **`Ctrl+T`** or **`SPC t`** |

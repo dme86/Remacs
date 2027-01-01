@@ -104,7 +104,7 @@ The first `:review` loads the module. Omit `command` for eager loading. List req
 
 ## Runtime behavior by version
 
-| Capability | v0.3.0 release | Current main |
+| Capability | v0.3.0 release | v0.4.0 |
 | --- | --- | --- |
 | Process cancellation | Stops the direct child. | Stops the running job’s Unix process group. Descendants that explicitly leave the group may survive. The worker drains both streams and editor shutdown waits for worker cleanup. |
 | Overlays | One modal view at a time. | Up to 32 simultaneous overlays across all plugins. Each constructor returns a stable ID. The newest view takes input. Use `vimacs.ui.close(id)` to dismiss your own view and return to the previous one. |

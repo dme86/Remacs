@@ -113,7 +113,7 @@ make install
 "$HOME/.local/bin/vimacs" ~/Documents/notes.txt
 ```
 
-From an open editor, use `SPC f f` to enter a filename, or `:e path/to/file`.
+From an open editor, use `SPC f f` to search project files or `:e path/to/file` to enter a path.
 Opening another file does **not** require saving the current one: unsaved changes
 stay in their own buffer. Start an empty document with `vimacs` and save it
 via `SPC f s`.

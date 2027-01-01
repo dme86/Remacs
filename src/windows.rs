@@ -436,6 +436,10 @@ impl Editor {
     }
 
     pub(super) fn split_axis(&mut self, axis: Axis) -> bool {
+        self.split_positioned(axis, false)
+    }
+
+    pub(super) fn split_positioned(&mut self, axis: Axis, before: bool) -> bool {
         if self.windows.len() >= MAX_WINDOWS {
             self.message = format!("At most {MAX_WINDOWS} windows can be open");
             return false;
@@ -457,7 +461,11 @@ impl Editor {
         next.id = self.next_window_id;
         self.next_window_id += 1;
         let id = next.id;
-        self.windows.insert(self.active_window + 1, next);
+        self.windows
+            .insert(self.active_window + usize::from(!before), next);
+        if before {
+            self.active_window += 1;
+        }
         self.window_focus(id);
         true
     }

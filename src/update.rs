@@ -146,6 +146,9 @@ fn cached_check(
         let mut file = NamedTempFile::new_in(dir)?;
         serde_json::to_writer(&mut file, &cache)?;
         file.persist(path)?;
+        // A concurrently forked child can briefly retain the descriptor.
+        // Release the completed check explicitly before returning.
+        lock.unlock()?;
     }
     Ok(cache.latest.as_deref().and_then(stable).filter(newer))
 }
