@@ -20,6 +20,7 @@ mod lua_runtime;
 mod markdown;
 mod mason;
 mod mason_plugin;
+mod number_style;
 mod plugin_manager;
 #[cfg(test)]
 mod plugin_tests;
@@ -97,11 +98,6 @@ const GUTTER_FG: Color = Color::Rgb {
     r: 116,
     g: 119,
     b: 132,
-};
-const CURRENT_NUMBER_FG: Color = Color::Rgb {
-    r: 223,
-    g: 211,
-    b: 255,
 };
 const VISUAL_SELECTION_BG: Color = Color::Rgb {
     r: 83,
@@ -364,6 +360,7 @@ struct Editor {
     sequence: Sequence,
     count: Option<usize>,
     prompt: Option<Prompt>,
+    number_style: number_style::NumberStyle,
     popups: popups::Settings,
     command_names: Vec<String>,
     command_choice: Option<usize>,
@@ -452,6 +449,7 @@ impl Editor {
             sequence: Sequence::None,
             count: None,
             prompt: None,
+            number_style: number_style::NumberStyle::default(),
             popups: popups::Settings::default(),
             command_names: Vec::new(),
             command_choice: None,
@@ -2391,6 +2389,9 @@ impl Editor {
         names.extend(["lua", "luafile", "reload"].map(String::from));
         for (root, options) in [
             ("plugins", "add check install remove sync update"),
+            ("numberstyle", "bold color reset"),
+            ("numberstyle bold", "on off"),
+            ("numberstyle color", "default"),
             ("md", "browser light dark images"),
             ("md images", "auto blocks kitty iterm off"),
         ] {
@@ -3333,18 +3334,9 @@ impl Editor {
             }
             self.screen.help.invalidate_row(y);
             if gutter_width > 0 && (paint_text || gutter_changed) {
-                queue!(
-                    output,
-                    MoveTo(pane_x as u16, y as u16),
-                    SetBackgroundColor(GUTTER_BG),
-                    SetForegroundColor(diagnostic_color.unwrap_or(if active {
-                        CURRENT_NUMBER_FG
-                    } else {
-                        GUTTER_FG
-                    })),
-                    Print(&number),
-                    ResetColor
-                )?;
+                queue!(output, MoveTo(pane_x as u16, y as u16),)?;
+                self.number_style
+                    .paint(output, &number, active, diagnostic_color)?;
                 self.screen
                     .finder
                     .invalidate_underpaint(pane_x, y, gutter_width);

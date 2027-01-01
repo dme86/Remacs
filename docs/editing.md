@@ -129,3 +129,26 @@ reached with `7j`, or use `7k` for a row seven lines above. Enter
 The current line has a subtle full-width background tint, including empty
 space to the right of the text. Both features are integrated with the
 incremental renderer so moving between lines does not clear the screen.
+
+### Style the active line number
+
+In Normal mode, type `:numberstyle` and press Enter to inspect the current
+color and weight. Try these commands one at a time. Each applies immediately
+to the cursor line in every split. Other line numbers, the row background
+and diagnostic markers keep their own styles.
+
+| Command | Effect |
+| --- | --- |
+| `:numberstyle color #FFB454` | Use amber. Any six-digit RGB hex color works in a true-color terminal. |
+| `:numberstyle color default` | Restore the original lavender (`#DFD3FF`) and keep the current weight. |
+| `:numberstyle bold on` | Use bold digits. |
+| `:numberstyle bold off` | Use normal weight (default). |
+| `:numberstyle reset` | Restore both defaults. |
+
+To keep your preferences across restarts, add these lines to
+`~/.config/vimacs/init.lua` and run `:reload`:
+
+```lua
+vimacs.commands.run("numberstyle", "color #FFB454")
+vimacs.commands.run("numberstyle", "bold off")
+```

@@ -2276,7 +2276,11 @@ mod tests {
         e.lsp = manager;
         let mut out = Vec::new();
         e.draw_at(&mut out, 100, 24).unwrap();
-        let frame = String::from_utf8(out).unwrap();
+        // The number and diagnostic marker have independent terminal styles.
+        let mut terminal =
+            vt100::Parser::new(24u16.try_into().unwrap(), 100u16.try_into().unwrap(), 0);
+        terminal.process(&out);
+        let frame = terminal.screen().contents();
         assert!(frame.contains("E1 W1") && frame.contains("1E "));
         let keys = |e: &mut crate::Editor, text: &str| {
             for c in text.chars() {

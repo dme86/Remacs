@@ -50,3 +50,7 @@ end)
 vimacs.hooks.add("window_change", "example.windows", function(event)
   vimacs.state.example.window_count = event.count
 end)
+
+-- Active line number in each split. Defaults are #DFD3FF and normal weight.
+-- vimacs.commands.run("numberstyle", "color #FFB454")
+-- vimacs.commands.run("numberstyle", "bold off")

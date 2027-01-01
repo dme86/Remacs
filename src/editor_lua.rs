@@ -547,6 +547,7 @@ impl Editor {
                 self.signature_action(&args.get::<Option<String>>("args")?.unwrap_or_default())
             }
             "context_help" => self.context_help(),
+            "numberstyle" => self.number_style_command(&args.get::<String>("args")?),
             "popup" => self.message = self.popups.configure(&args.get::<String>("args")?),
             "bufferline" => {
                 self.bufferline_action(&args.get::<Option<String>>("args")?.unwrap_or_default())

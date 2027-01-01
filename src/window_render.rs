@@ -114,6 +114,7 @@ impl Editor {
                     syntax,
                     pane,
                     View {
+                        number_style: self.number_style,
                         diagnostics: self.lsp.diagnostics(doc),
                         rect: *rect,
                         height,
@@ -154,6 +155,7 @@ fn visible_origin(origin: usize, cursor: usize, size: usize) -> usize {
 }
 
 struct View<'a> {
+    number_style: number_style::NumberStyle,
     diagnostics: &'a [lsp::Diagnostic],
     rect: PaneRect,
     height: usize,
@@ -173,6 +175,7 @@ fn paint_pane(
     view: View<'_>,
 ) -> io::Result<Vec<usize>> {
     let View {
+        number_style,
         diagnostics,
         rect,
         height,
@@ -212,18 +215,8 @@ fn paint_pane(
             continue;
         }
         if gutter > 0 {
-            queue!(
-                output,
-                MoveTo(rect.x as u16, y as u16),
-                SetBackgroundColor(GUTTER_BG),
-                SetForegroundColor(diagnostic_color.unwrap_or(if active {
-                    CURRENT_NUMBER_FG
-                } else {
-                    GUTTER_FG
-                })),
-                Print(&number),
-                ResetColor
-            )?;
+            queue!(output, MoveTo(rect.x as u16, y as u16),)?;
+            number_style.paint(output, &number, active, diagnostic_color)?;
         }
         if paint {
             queue!(

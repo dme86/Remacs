@@ -154,6 +154,10 @@ end
 command("help", "context_help")
 bind("normal", "f1", "help")
 bind("normal", "<leader> ?", "help")
+vimacs.commands.add("numberstyle", function(args)
+  vimacs.core("numberstyle", { args = args })
+end)
+
 vimacs.commands.add("popup", function(args)
   vimacs.core("popup", { args = args })
 end)
