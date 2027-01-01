@@ -356,7 +356,7 @@ impl Editor {
                         return Ok(());
                     }
                     self.slots.remove(index);
-                    self.buffer_ids.remove(index);
+                    self.markdown.close(self.buffer_ids.remove(index));
                     if index < self.active_slot {
                         self.active_slot -= 1;
                     }
@@ -670,6 +670,12 @@ impl Editor {
             "paste" | "paste_before" => self.paste_clipboard(name == "paste_before"),
             "visual_mode" => self.enter_visual(Mode::Visual, count),
             "visual_line_mode" => self.enter_visual(Mode::VisualLine, count),
+            "visual_move_down" | "visual_move_up" => {
+                self.move_visual_lines(name == "visual_move_down", count)
+            }
+            "markdown" => {
+                self.markdown_action(&args.get::<Option<String>>("args")?.unwrap_or_default())
+            }
             "visual_swap_ends" => self.swap_visual_ends(),
             "visual_yank" | "visual_delete" | "visual_change" => self.edit_visual(name),
             "scroll_down_half" | "scroll_up_half" | "scroll_down_page" | "scroll_up_page" => {
