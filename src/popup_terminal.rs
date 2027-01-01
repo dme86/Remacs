@@ -107,7 +107,7 @@ impl Session {
         // produces a lot of output. Poll continuously even while hidden.
         let (tx, receiver) = mpsc::sync_channel(64);
         thread::Builder::new()
-            .name("remacs-toggleterm-pty".into())
+            .name("vimacs-toggleterm-pty".into())
             .spawn(move || {
                 let mut buf = [0u8; 8192];
                 while let Ok(n) = reader.read(&mut buf) {
@@ -297,7 +297,7 @@ impl PopupCache {
         self.rows.resize_with(rect.height as usize, || None);
         let interior = (rect.width - 2) as usize;
         // Query rows just once. VT100 may output SGR formatting; never emit
-        // the child stream's raw cursor-addressing sequences into Remacs.
+        // the child stream's raw cursor-addressing sequences into Vimacs.
         let content: Vec<String> = session
             .parser
             .screen()

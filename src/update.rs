@@ -151,7 +151,7 @@ fn cached_check(
 }
 
 pub fn start() -> Option<mpsc::Receiver<Version>> {
-    if env::var("REMACS_UPDATE_CHECK").as_deref() == Ok("0") {
+    if env::var("VIMACS_UPDATE_CHECK").as_deref() == Ok("0") {
         return None;
     }
     let dir = cache_dir()?;

@@ -25,7 +25,7 @@ const MAX_ENTRY: u64 = 2 * 1024 * 1024;
 const MAX_OUTPUT: u64 = 1024 * 1024;
 const GIT_TIMEOUT: Duration = Duration::from_secs(45);
 const MANIFEST_NAME: &str = "manifest.json";
-const SNAPSHOT_MARKER: &str = "remacs-plugin.json";
+const SNAPSHOT_MARKER: &str = "vimacs-plugin.json";
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 fn main_branch() -> String {
@@ -167,7 +167,7 @@ pub struct Manager {
 }
 
 pub fn default_root() -> PathBuf {
-    if let Some(path) = env::var_os("REMACS_PLUGIN_HOME").map(PathBuf::from) {
+    if let Some(path) = env::var_os("VIMACS_PLUGIN_HOME").map(PathBuf::from) {
         if path.is_absolute() {
             return path;
         }
@@ -177,7 +177,7 @@ pub fn default_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."));
     #[cfg(target_os = "macos")]
     {
-        home.join("Library/Application Support/Remacs/plugins")
+        home.join("Library/Application Support/Vimacs/plugins")
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -185,7 +185,7 @@ pub fn default_root() -> PathBuf {
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .unwrap_or_else(|| home.join(".local/share"))
-            .join("remacs/plugins")
+            .join("vimacs/plugins")
     }
 }
 
@@ -309,7 +309,7 @@ impl Manager {
         if self.queued(name) {
             return Err(format!("Plugin {name} has a queued or running job"));
         }
-        // Also protect against an installer in another Remacs instance.
+        // Also protect against an installer in another Vimacs instance.
         let _plugin_lock = plugin_lock(&self.root, name)?;
         let manifest = transaction(&self.root, false, |manifest| {
             if manifest.plugins.remove(name).is_none() {
@@ -544,7 +544,7 @@ impl Manager {
                 let worker_cancel = cancel.clone();
                 let worker_job = job.clone();
                 match thread::Builder::new()
-                    .name("remacs-plugin-git".into())
+                    .name("vimacs-plugin-git".into())
                     .spawn(move || {
                         let result = execute_job(&root, worker_job, &git, timeout, &worker_cancel);
                         let _ = sender.send(result);
@@ -757,7 +757,7 @@ fn lock_file(path: &Path) -> Result<PluginLock, String> {
     }
     let file = options.open(path).map_err(|error| error.to_string())?;
     file.try_lock().map_err(|error| match error {
-        TryLockError::WouldBlock => "Plugin state is busy in another Remacs instance".into(),
+        TryLockError::WouldBlock => "Plugin state is busy in another Vimacs instance".into(),
         TryLockError::Error(error) => error.to_string(),
     })?;
     Ok(PluginLock(file))
@@ -911,7 +911,7 @@ impl Temporary {
                 .unwrap_or_default()
                 .as_nanos();
             let path = parent.join(format!(
-                "remacs-{label}-{}-{nanos}-{}",
+                "vimacs-{label}-{}-{nanos}-{}",
                 std::process::id(),
                 SEQUENCE.fetch_add(1, Ordering::Relaxed)
             ));

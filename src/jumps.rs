@@ -43,7 +43,7 @@ pub fn default_state_path() -> Option<PathBuf> {
     let home = env::var_os("HOME").map(PathBuf::from);
     #[cfg(target_os = "macos")]
     {
-        home.map(|dir| dir.join("Library/Application Support/Remacs/jumps.json"))
+        home.map(|dir| dir.join("Library/Application Support/Vimacs/jumps.json"))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -51,7 +51,7 @@ pub fn default_state_path() -> Option<PathBuf> {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .or_else(|| home.map(|dir| dir.join(".local/state")))
-            .map(|base| base.join("remacs/jumps.json"))
+            .map(|base| base.join("vimacs/jumps.json"))
     }
 }
 
@@ -199,7 +199,7 @@ impl JumpManager {
         Ok(self.saved.history.get(index).cloned())
     }
 
-    /// Remacs extension of Vim's changelist: edits across *all* open files,
+    /// Vimacs extension of Vim's changelist: edits across *all* open files,
     /// with position recording once per edit command / insert session.
     pub fn record_change(&mut self, location: Location) -> io::Result<()> {
         if !location.path.is_absolute() {
@@ -442,7 +442,7 @@ mod tests {
     #[test]
     fn traversal_does_not_rewrite_persisted_history() {
         let file = std::env::temp_dir().join(format!(
-            "remacs-jump-traversal-{}-{}.json",
+            "vimacs-jump-traversal-{}-{}.json",
             std::process::id(),
             TMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
@@ -472,7 +472,7 @@ mod tests {
     #[test]
     fn loading_oversized_history_keeps_the_newest_locations() {
         let file = std::env::temp_dir().join(format!(
-            "remacs-jump-bounds-{}-{}.json",
+            "vimacs-jump-bounds-{}-{}.json",
             std::process::id(),
             TMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
@@ -520,7 +520,7 @@ mod tests {
     fn state_save_never_chmods_existing_parent_directory() {
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!(
-            "remacs-state-perms-{}-{}",
+            "vimacs-state-perms-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -545,7 +545,7 @@ mod tests {
     #[test]
     fn disk_state_restores_closed_file_locations_and_marks() {
         let file = std::env::temp_dir().join(format!(
-            "remacs-jumps-test-{}-{}.json",
+            "vimacs-jumps-test-{}-{}.json",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -570,7 +570,7 @@ mod tests {
 
     #[test]
     fn missing_or_corrupt_state_does_not_block_startup() {
-        let file = std::env::temp_dir().join(format!("remacs-corrupt-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("vimacs-corrupt-{}.json", std::process::id()));
         fs::write(&file, "{ not JSON").unwrap();
         assert!(JumpManager::from_path(file.clone()).entries().is_empty());
         let _ = fs::remove_file(file);

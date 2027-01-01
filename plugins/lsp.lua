@@ -1,5 +1,5 @@
 -- LSP navigation keymaps. Language-specific server/installer policy is
--- centralized in plugins/mason.lua (loaded as remacs.mason by the Rust host).
+-- centralized in plugins/mason.lua (loaded as vimacs.mason by the Rust host).
 
 local M = {
   keys = {
@@ -14,7 +14,7 @@ local M = {
 }
 
 function M.server_for(extension)
-  return require("remacs.mason").server_for(extension)
+  return require("vimacs.mason").server_for(extension)
 end
 
 function M.binding(keys)
@@ -22,14 +22,14 @@ function M.binding(keys)
 end
 
 for _, action in ipairs({ "definition", "hover", "references", "implementation", "peek", "rename", "actions" }) do
-  remacs.commands.add("lsp-" .. action, function()
-    remacs.core("lsp", { action = action })
+  vimacs.commands.add("lsp-" .. action, function()
+    vimacs.core("lsp", { action = action })
   end)
 end
 for keys, action in pairs(M.keys) do
   -- Multi-key normal-mode sequences use the public, space-separated notation.
   local sequence = keys:gsub("^g(.)$", "g %1")
-  remacs.keymap.set("normal", sequence, "lsp-" .. action)
+  vimacs.keymap.set("normal", sequence, "lsp-" .. action)
 end
 
 return M

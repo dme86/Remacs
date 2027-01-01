@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Markdown · Remacs</title>
+<title>Markdown · Vimacs</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -63,7 +63,7 @@ tr:nth-child(even) { background: var(--stripe) }
 tbody tr:hover { background: var(--wash) }
 @media print { header {display:none} main {width:100%;margin:0} tr, pre {break-inside:avoid} }
 </style>
-<header><nav><strong>Remacs</strong><output>Connecting</output>
+<header><nav><strong>Vimacs</strong><output>Connecting</output>
 <label><input type="checkbox" checked> Follow cursor</label></nav></header>
 <main></main>
 <dialog aria-label="Image preview"><img alt=""></dialog>
@@ -121,7 +121,7 @@ async function sync() {
       blocks = main.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,pre,tr');
       rows = data.rows;
       revision = data.revision;
-      document.title = (main.querySelector('h1')?.textContent || 'Markdown') + ' · Remacs';
+      document.title = (main.querySelector('h1')?.textContent || 'Markdown') + ' · Vimacs';
     }
     if (failures || row !== data.row || data.html !== undefined) {
       failures = 0;

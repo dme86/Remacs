@@ -163,7 +163,7 @@ mod tests {
     #[test]
     fn hot_reload_preserves_tree_expansion_dotfiles_and_search() {
         let temp = std::env::temp_dir().join(format!(
-            "remacs-tree-reload-{}-{}",
+            "vimacs-tree-reload-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn fuzzy_finder_finds_collapsed_nested_files_and_opens_match() {
         let temp = std::env::temp_dir().join(format!(
-            "remacs-fuzzy-{}-{}",
+            "vimacs-fuzzy-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn fuzzy_navigation_backspace_and_unicode_input() {
         let temp = std::env::temp_dir().join(format!(
-            "remacs-fuzzy-unicode-{}-{}",
+            "vimacs-fuzzy-unicode-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -311,7 +311,7 @@ mod tests {
     #[test]
     fn finder_paste_is_literal_unicode_and_bounded() {
         let temp = std::env::temp_dir().join(format!(
-            "remacs-fuzzy-paste-{}-{}",
+            "vimacs-fuzzy-paste-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn lua_tree_navigates_folders_and_returns_file_action() {
         let temp = std::env::temp_dir().join(format!(
-            "remacs-tree-{}-{}",
+            "vimacs-tree-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -363,7 +363,7 @@ mod tests {
                 .as_nanos(),
         ));
         fs::create_dir_all(temp.join("src")).unwrap();
-        fs::write(temp.join("README.md"), "# Remacs").unwrap();
+        fs::write(temp.join("README.md"), "# Vimacs").unwrap();
         fs::write(temp.join("src").join("main.rs"), "fn main() {}").unwrap();
         fs::write(temp.join(".hidden"), "secret").unwrap();
         let mut tree = TreePlugin::new(LuaRuntime::new(&temp).unwrap(), &temp).unwrap();

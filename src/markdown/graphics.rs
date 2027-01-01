@@ -60,7 +60,7 @@ impl Default for Graphics {
             .is_some_and(|n| matches!(n, 7 | 15 | 231 | 248..=255));
         Self {
             sources: Default::default(),
-            mode: env::var("REMACS_IMAGES")
+            mode: env::var("VIMACS_IMAGES")
                 .ok()
                 .and_then(|s| Mode::from_name(&s))
                 .unwrap_or_else(|| Mode::from_name("auto").unwrap()),

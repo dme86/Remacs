@@ -21,10 +21,10 @@ def wait_for(fd, marker):
     while marker not in output:
         timeout = deadline - time.monotonic()
         if timeout <= 0 or not select.select([fd], [], [], timeout)[0]:
-            raise TimeoutError(f"Remacs did not emit {marker!r}")
+            raise TimeoutError(f"Vimacs did not emit {marker!r}")
         data = os.read(fd, 16384)
         if not data:
-            raise RuntimeError("Remacs exited early")
+            raise RuntimeError("Vimacs exited early")
         output.extend(data)
 
 
@@ -49,10 +49,10 @@ def smoke(binary, root, desktop, keys, expected):
     if pid == 0:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 110, 0, 0))
         os.chdir(root)
-        os.environ.update(REMACS_UPDATE_CHECK="0", HOME=str(root), REMACS_CONFIG_DIR=str(root / "config"),
-                          REMACS_CLIPBOARD="desktop" if desktop else "osc52",
+        os.environ.update(VIMACS_UPDATE_CHECK="0", HOME=str(root), VIMACS_CONFIG_DIR=str(root / "config"),
+                          VIMACS_CLIPBOARD="desktop" if desktop else "osc52",
                           TERM="xterm-256color")
-        os.environ.pop("REMACS_RUNTIME_PATH", None)
+        os.environ.pop("VIMACS_RUNTIME_PATH", None)
         os.execl(binary, binary, "sample.txt")
     try:
         wait_for(fd, b"NORMAL")
@@ -69,7 +69,7 @@ def smoke(binary, root, desktop, keys, expected):
                 break
             time.sleep(0.02)
         else:
-            raise TimeoutError("Remacs did not exit")
+            raise TimeoutError("Vimacs did not exit")
     except BaseException:
         os.kill(pid, signal.SIGKILL)
         # Close the PTY before waiting, so a pending terminal drain can finish.

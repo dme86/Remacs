@@ -213,7 +213,7 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Value>> {
 }
 
 fn trace_message(direction: &str, payload: &Value) {
-    if cfg!(test) && std::env::var_os("REMACS_LSP_TRACE").is_some() {
+    if cfg!(test) && std::env::var_os("VIMACS_LSP_TRACE").is_some() {
         let message = payload.to_string();
         let preview = message.chars().take(1200).collect::<String>();
         eprintln!("LSP {direction}: {preview}");
@@ -486,19 +486,19 @@ impl Server {
         let (writer, outgoing) = mpsc::sync_channel::<Value>(256);
         let (incoming, reader) = mpsc::sync_channel::<io::Result<Value>>(256);
         thread::Builder::new()
-            .name("remacs-lsp-writer".into())
+            .name("vimacs-lsp-writer".into())
             .spawn(move || {
                 let mut stdin = stdin;
                 while let Ok(value) = outgoing.recv() {
                     trace_message(">>>", &value);
                     if let Err(error) = write_frame(&mut stdin, &value) {
-                        eprintln!("remacs LSP writer stopped: {error}");
+                        eprintln!("vimacs LSP writer stopped: {error}");
                         break;
                     }
                 }
             })?;
         thread::Builder::new()
-            .name("remacs-lsp-reader".into())
+            .name("vimacs-lsp-reader".into())
             .spawn(move || {
                 let mut stdout = BufReader::new(stdout);
                 loop {
@@ -542,7 +542,7 @@ impl Server {
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {
                 "processId": std::process::id(),
-                "clientInfo": { "name": "remacs", "version": env!("CARGO_PKG_VERSION") },
+                "clientInfo": { "name": "vimacs", "version": env!("CARGO_PKG_VERSION") },
                 "rootUri": root,
                 "workspaceFolders": [{ "uri": root, "name": config.root.file_name()
                     .map(|name| name.to_string_lossy().into_owned()).unwrap_or_default() }],
@@ -1545,7 +1545,7 @@ mod tests {
 
     fn requested(number: usize) -> Requested {
         Requested {
-            origin: absolute(&std::env::temp_dir().join(format!("remacs-request-{number}.rs"))),
+            origin: absolute(&std::env::temp_dir().join(format!("vimacs-request-{number}.rs"))),
             revision: 1,
             kind: RequestKind::Definition,
             row: 0,
@@ -2175,7 +2175,7 @@ mod tests {
         let (server, _outgoing) = test_server(16);
         let (mut manager, mut config) = manager_with_server(server);
         manager.failed.insert(ServerKey::for_config(&config));
-        config.command = vec!["/remacs-test-no-such-executable".into()];
+        config.command = vec!["/vimacs-test-no-such-executable".into()];
         assert!(
             manager.ensure(&config).is_err(),
             "new argv must attempt startup, not reuse old failure"
@@ -2335,7 +2335,7 @@ mod tests {
     fn actual_rust_analyzer_publishes_syntax_diagnostic_and_edit_invalidates_it() {
         let _server = crate::lsp::analyzer_test_guard();
         let root =
-            std::env::temp_dir().join(format!("remacs-ra-diagnostics-{}", std::process::id()));
+            std::env::temp_dir().join(format!("vimacs-ra-diagnostics-{}", std::process::id()));
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(
             root.join("Cargo.toml"),
@@ -2389,7 +2389,7 @@ mod tests {
         let _server = crate::lsp::analyzer_test_guard();
         use std::time::{Duration, Instant};
         let root = std::env::temp_dir().join(format!(
-            "remacs-ra-integration-{}-{}",
+            "vimacs-ra-integration-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2399,7 +2399,7 @@ mod tests {
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(
             root.join("Cargo.toml"),
-            "[package]\nname = \"remacs-lsp-smoke\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            "[package]\nname = \"vimacs-lsp-smoke\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         )
         .unwrap();
         let text = "pub fn target() -> u32 { 42 }\npub fn caller() -> u32 { target() }\n";
@@ -2477,7 +2477,7 @@ mod tests {
     fn actual_rust_analyzer_completes_symbol() {
         let _server = crate::lsp::analyzer_test_guard();
         let root = std::env::temp_dir().join(format!(
-            "remacs-ra-completion-{}-{}",
+            "vimacs-ra-completion-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2486,7 +2486,7 @@ mod tests {
         ));
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("Cargo.toml"),
-            "[package]\nname = \"remacs-completion-smoke\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+            "[package]\nname = \"vimacs-completion-smoke\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
         let text = "pub struct Widget { pub width: u32 }\npub fn caller() { let widget = Widget { width: 42 }; widget.wid }\n";
         let source = root.join("src/lib.rs");
         std::fs::write(&source, text).unwrap();

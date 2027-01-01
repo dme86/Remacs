@@ -1,14 +1,14 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/remacs-wordmark-dark.svg">
-    <img src="assets/remacs-wordmark-light.svg" alt="Remacs" width="540">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/vimacs-dark.svg">
+    <img src="assets/vimacs-light.svg" alt="Vimacs" width="300">
   </picture>
 </p>
 
-<h1 align="center">Remacs</h1>
+<h1 align="center">Vimacs</h1>
 <p align="center"><strong>A little editor with room to grow.</strong></p>
 
-**Remacs** is a tiny terminal text editor written in Rust, inspired by the
+**Vimacs** is a tiny terminal text editor written in Rust, inspired by the
 keyboard-first editing experience of [MicroEmacs](https://github.com/mittelmark/microemacs).
 No GUI, no menus, no daemon, and no configuration required to start editing.
 The default keymap is **Vim-style modal editing** with a **Doom-inspired Space leader**.
@@ -17,11 +17,19 @@ This is an independent implementation, **not** a port of MicroEmacs' C code.
 It includes multiple buffers, a shared and reloadable Lua runtime, persistent
 jumps, native clipboard integration and asynchronous LSP navigation.
 
+## Upgrading from 0.1.x
+
+Install the new `vimacs` executable separately. Copy your previous configuration
+to `~/.config/vimacs/` and update Lua references to the `vimacs` global and
+`require("vimacs.…")` modules. Use the `VIMACS_` prefix for environment variables.
+Review external plugins for compatibility before enabling them. Existing files
+are left in place.
+
 ## Get started
 
 Install [stable Rust with Cargo](https://rustup.rs/), GNU Make, Git and a C/C++
 toolchain. The following commands cover the platform tools. The Linux examples
-also include optional helpers to keep copied text available after Remacs exits.
+also include optional helpers to keep copied text available after Vimacs exits.
 
 | System | Platform tools |
 | --- | --- |
@@ -32,10 +40,10 @@ also include optional helpers to keep copied text available after Remacs exits.
 | openSUSE | `sudo zypper install make gcc gcc-c++ git pkg-config wl-clipboard xclip` |
 
 ```sh
-git clone https://github.com/dme86/Remacs.git
-cd Remacs
+git clone https://github.com/dme86/vimacs.git
+cd vimacs
 make install
-"$HOME/.local/bin/remacs" README.md
+"$HOME/.local/bin/vimacs" README.md
 ```
 
 `make install` checks prerequisites and builds the locked release in a temporary
@@ -46,7 +54,7 @@ needed. Run `make install` again after updating the checkout.
 | Command | Purpose |
 | --- | --- |
 | `make doctor` | Check build tools and show clipboard options without changing the clipboard |
-| `make install PREFIX="$HOME/tools"` | Install to `~/tools/bin/remacs` |
+| `make install PREFIX="$HOME/tools"` | Install to `~/tools/bin/vimacs` |
 | `make install PREFIX=/usr DESTDIR="$PWD/stage"` | Stage a package under `stage/usr/bin` |
 | `make uninstall` | Remove the executable, leaving configuration and plugins alone. Use the same `PREFIX` and `DESTDIR` as for installation |
 | `make test` / `make check` | Run unit tests / run formatting checks, Clippy and tests |
@@ -54,25 +62,25 @@ needed. Run `make install` again after updating the checkout.
 To try the editor without installing it, use `./dev run --locked -- README.md`.
 
 Open an existing file or pass a new filename to create it on first save.
-Start with `remacs` to open an empty unnamed buffer.
+Start with `vimacs` to open an empty unnamed buffer.
 
 ## Releases and upgrades
 
 The bottom right of the editor shows the installed version. A green
-`v0.1.0 ↑ v0.2.0` means a newer stable release is available. Use `:version`
+`v0.2.0 ↑ v0.2.1` means a newer stable release is available. Use `:version`
 to see the version and the corresponding shell command.
 
 | Shell command | Purpose |
 | --- | --- |
-| `remacs --version` | Print the installed version offline |
-| `remacs --check-update` | Check GitHub now, bypassing the daily cache |
-| `remacs --upgrade` | Replace the running command's executable with the latest stable build |
+| `vimacs --version` | Print the installed version offline |
+| `vimacs --check-update` | Check GitHub now, bypassing the daily cache |
+| `vimacs --upgrade` | Replace the running command's executable with the latest stable build |
 | `make check-update` / `make upgrade` | Run those commands on the installation under `PREFIX/bin` |
 
 The startup check runs in the background at most once per 24 hours. It uses
 `curl` to request public GitHub release metadata over HTTPS. No file names,
 document contents or usage data are sent. The cache holds a timestamp and
-the most recent stable tag. Set `REMACS_UPDATE_CHECK=0` to disable startup
+the most recent stable tag. Set `VIMACS_UPDATE_CHECK=0` to disable startup
 requests. Manual checks still work. Offline startup is silent.
 
 **Only an explicit upgrade installs a release.** It needs `curl` and a writable
@@ -82,12 +90,12 @@ open sessions to use it. Configuration and plugins stay in place. If you use
 a package manager, upgrade through that manager. Source builds can still use
 `make install` from an updated checkout.
 
-See [Releases](https://github.com/dme86/Remacs/releases) for published builds
+See [Releases](https://github.com/dme86/vimacs/releases) for published builds
 and the [release guide](docs/releases.md) for versioning and GitHub Actions.
 
 ## Keyboard shortcuts
 
-Remacs starts in **NORMAL** mode. Press **`i`** to enter **INSERT** mode and
+Vimacs starts in **NORMAL** mode. Press **`i`** to enter **INSERT** mode and
 **`Esc`** to go back. Commands below use sequential keys: `SPC f f` means
 press Space, then `f`, then `f` — not all three together. The minibuffer
 shows the sequence so far and the available next keys. Throughout this guide,
@@ -160,7 +168,7 @@ shows the sequence so far and the available next keys. Throughout this guide,
 
 Type `:leader ,` and press Enter to use comma. Now `, f s` saves and `, w v`
 splits to the right. Try `:leader f6` for a function key or `:leader space` to
-restore Space. Run `:leader` to check the current prefix. Remacs rejects
+restore Space. Run `:leader` to check the current prefix. Vimacs rejects
 reserved keys and conflicting single-key actions, keeping the previous leader.
 
 In Normal mode, **hold Alt** (Option on macOS) and press a key below. Keep
@@ -184,12 +192,12 @@ Alt+j/k buffer bindings return when you move or disable the shortcuts.
 Alt+Left/Right keep navigating jump history and Alt+Up/Down scroll LSP help.
 
 The commands apply to this session. To keep your choice, put these lines in
-[`~/.config/remacs/init.lua`](docs/lua-api.md#configuration-and-interactive-development)
+[`~/.config/vimacs/init.lua`](docs/lua-api.md#configuration-and-interactive-development)
 and run `:reload`. See [examples/init.lua](examples/init.lua) for custom bindings.
 
 ```lua
-remacs.keymap.set_leader(",")
-remacs.keymap.set_winmod("alt")
+vimacs.keymap.set_leader(",")
+vimacs.keymap.set_winmod("alt")
 ```
 
 On macOS, if Option produces special characters, configure the terminal to
@@ -255,7 +263,7 @@ Scroll the preview with **Alt+↑/↓** or `:md up` and `:md down`. Moving the
 source cursor resumes automatic scrolling. Open LSP documentation takes
 priority for the Alt shortcuts.
 
-Remacs renders headings, emphasis, links, lists, task boxes, block quotes,
+Vimacs renders headings, emphasis, links, lists, task boxes, block quotes,
 code blocks, local images and tables directly in the terminal. The terminal
 preview runs in memory and needs no browser or image conversion tools.
 Heading levels use distinct rules, colors and emphasis within the
@@ -264,8 +272,8 @@ values inside cells. In very narrow panes each value gets its column label.
 
 ### Images in the terminal
 
-Open this README and run `:md` to see the logo. Remacs supports Markdown
-images like `![Icon](assets/remacs-icon.svg)`, HTML `<img>` tags and
+Open this README and run `:md` to see the logo. Vimacs supports Markdown
+images like `![Icon](assets/vimacs-dark.svg)`, HTML `<img>` tags and
 `<picture>` with light and dark sources. Use `:md light` or `:md dark` to
 choose the matching source for your terminal. Images scale with the pane.
 
@@ -277,7 +285,7 @@ choose the matching source for your terminal. Images scale with the pane.
 | `:md images kitty` / `:md images iterm` | Force a supported graphics protocol |
 | `:md images off` | Show alternative text |
 
-Set `REMACS_IMAGES` to `auto`, `blocks`, `kitty`, `iterm` or `off` to set the
+Set `VIMACS_IMAGES` to `auto`, `blocks`, `kitty`, `iterm` or `off` to set the
 startup preference. Supported formats are PNG, JPEG, GIF, WebP and SVG.
 The terminal shows a static frame. SVGs work best with text converted to
 paths. Embedded files and external resources in SVGs are disabled.
@@ -302,7 +310,7 @@ last rendered page can remain visible in an open tab after disconnecting.
 
 The browser option starts a read-only server on `127.0.0.1` with a random
 per-session URL. Anyone with local access and that URL can read the preview.
-Remacs writes no preview files and loads no external assets. Only referenced
+Vimacs writes no preview files and loads no external assets. Only referenced
 local images are served. Click an image or focus it and press Enter to
 enlarge it. Press Esc to return. The preview recognizes a small set of README
 tags for images, headings, centered paragraphs and emphasis. Other HTML is
@@ -349,10 +357,10 @@ character selection leaves the clipboard alone. Cuts also update the clipboard.
 - **macOS** uses the native pasteboard and falls back to `pbcopy` on write errors.
 - **Wayland** tries `wl-copy` from `wl-clipboard`. **X11** tries `xclip` with
   the clipboard selection. These helpers serve copied text after editor exit.
-  If a helper is absent or fails, Remacs uses its built-in desktop backend.
+  If a helper is absent or fails, Vimacs uses its built-in desktop backend.
   Persistence then depends on your desktop clipboard manager.
-- **SSH** users can opt in with `REMACS_CLIPBOARD=osc52 remacs file.txt`.
-  Remacs sends yanks and cuts to the local terminal. The terminal must allow
+- **SSH** users can opt in with `VIMACS_CLIPBOARD=osc52 vimacs file.txt`.
+  Vimacs sends yanks and cuts to the local terminal. The terminal must allow
   OSC 52 writes and may limit their size. Delivery cannot be confirmed.
   In this mode `p` and `P` use the internal register. Use your terminal's
   paste shortcut for text copied elsewhere.
@@ -378,17 +386,17 @@ until the first copy or `p`. Linux Wayland support uses the compositor's
 
 ### macOS
 
-Remacs runs directly in Terminal.app, iTerm2, Alacritty, or `rst` on macOS.
+Vimacs runs directly in Terminal.app, iTerm2, Alacritty, or `rst` on macOS.
 With a recent Rust toolchain installed:
 
 ```sh
 make install
-"$HOME/.local/bin/remacs" ~/Documents/notes.txt
+"$HOME/.local/bin/vimacs" ~/Documents/notes.txt
 ```
 
 From an open editor, use `SPC f f` to enter a filename, or `:e path/to/file`.
 Opening another file does **not** require saving the current one: unsaved changes
-stay in their own buffer. Start an empty document with `remacs` and save it
+stay in their own buffer. Start an empty document with `vimacs` and save it
 via `SPC f s`.
 
 ## Command suggestions
@@ -400,7 +408,7 @@ or `:md images ` with a trailing space for subcommands.
 
 `:plugins` lists the bundled Mason, LSP, toggleterm and tree modules alongside
 registered Git plugins. Enter opens the indicated command for a bundled module
-or installs a registered plugin. Bundled defaults ship with Remacs and update
+or installs a registered plugin. Bundled defaults ship with Vimacs and update
 with the editor. No remote catalog is fetched. Register a trusted external
 repository with `:plugins add NAME REPO`.
 
@@ -411,16 +419,16 @@ runtime**. Rust provides fast text operations, rendering, I/O, PTY sessions and
 asynchronous LSP services. The tree, toggleterm, LSP and Mason plugins share the
 same public API and module cache.
 
-Try a command immediately with `:lua remacs.message("Hello")`, load a plugin with
+Try a command immediately with `:lua vimacs.message("Hello")`, load a plugin with
 `:luafile /path/to/plugin.lua`, then edit it and use `:reload /path/to/plugin.lua`.
 `:reload tree`, `:reload toggleterm`, `:reload lsp` and `:reload mason` update the
 bundled modules without rebuilding or restarting. `:reload` reloads your user
 configuration. Registered Lua commands are available directly from `:`.
 
-User configuration lives in `~/.config/remacs/init.lua` (or
-`$XDG_CONFIG_HOME/remacs/init.lua`; `$REMACS_CONFIG_DIR` overrides the directory).
+User configuration lives in `~/.config/vimacs/init.lua` (or
+`$XDG_CONFIG_HOME/vimacs/init.lua`; `$VIMACS_CONFIG_DIR` overrides the directory).
 Place modified bundled plugin files in that directory's `plugins/` folder,
-such as `~/.config/remacs/plugins/mason.lua`, then reload the module.
+such as `~/.config/vimacs/plugins/mason.lua`, then reload the module.
 
 The [Lua API guide](docs/lua-api.md) documents configuration discovery, commands,
 multi-key mappings, buffers, editor events and reload behavior.
@@ -430,19 +438,19 @@ Embedded Lua files remain available as installation fallbacks.
 
 ## Git plugin manager
 
-Open **`:plugins`** to search and manage external Remacs Lua plugins. Git must
+Open **`:plugins`** to search and manage external Vimacs Lua plugins. Git must
 be available on PATH. To add one, replace this example's placeholder URL with
 a repository you trust:
 
 ```text
-:plugins add notes https://example.com/you/remacs-notes.git
+:plugins add notes https://example.com/you/vimacs-notes.git
 ```
 
 **`add` registers and installs the plugin explicitly.** Optional arguments select
 the branch and repository-relative entry file:
 `:plugins add NAME REPO [BRANCH] [ENTRY]` (defaults: `main`, `plugin.lua`).
 Installations and updates run in the background and become active **after
-restarting Remacs**. They do not reload the running plugin.
+restarting Vimacs**. They do not reload the running plugin.
 
 | Action | Command / popup keys |
 | --- | --- |
@@ -456,20 +464,20 @@ restarting Remacs**. They do not reload the running plugin.
 
 Type to filter; arrows or Tab select a row, **Ctrl+L** clears the filter, and
 **Esc** closes the popup. Update availability appears as a badge and a
-notification. Remacs also checks remote branch hashes asynchronously at startup;
+notification. Vimacs also checks remote branch hashes asynchronously at startup;
 checks do not install updates. `update` without a name updates all installed
 plugins regardless of a previous check result. `sync` installs only missing
 plugins. Removal takes effect after restart and retains cached snapshots.
 
 Installed code is stored as immutable Git commit snapshots with a manifest:
 
-- macOS: `~/Library/Application Support/Remacs/plugins`.
-- Linux: `${XDG_DATA_HOME:-~/.local/share}/remacs/plugins`.
-- Set **`REMACS_PLUGIN_HOME`** to an absolute directory to override that location.
+- macOS: `~/Library/Application Support/Vimacs/plugins`.
+- Linux: `${XDG_DATA_HOME:-~/.local/share}/vimacs/plugins`.
+- Set **`VIMACS_PLUGIN_HOME`** to an absolute directory to override that location.
 
 At startup, installed entries load alphabetically in the shared Lua interpreter,
 after bundled plugins/defaults and before `init.lua`, so user configuration can
-override them. A repository's `plugin.lua` must use the **Remacs Lua API**;
+override them. A repository's `plugin.lua` must use the **Vimacs Lua API**;
 Neovim plugins are not automatically compatible. Namespaced helper modules can
 live under `lua/`, for example `lua/notes/helpers.lua` loaded with
 `require("notes.helpers")`. Configuration-directory Lua modules have priority.
@@ -479,7 +487,7 @@ for authoring details.
 
 ## Mason-like language-server manager (Lua plugin)
 
-Remacs includes its own **`plugins/mason.lua`** for declaring the languages and
+Vimacs includes its own **`plugins/mason.lua`** for declaring the languages and
 language servers you want available. It is inspired by the Mason ecosystem
 in Neovim, but **is not Mason.nvim or its full package registry**. The same
 Lua catalog is consumed by `plugins/lsp.lua`: enabling a language makes
@@ -507,7 +515,7 @@ The popup is the same fuzzy UI used for files and buffers. Server entries
 show whether they're installed locally, found on the system PATH, missing,
 queued, installing or failed. Install/update jobs run **asynchronously and
 one at a time**, so editing remains responsive. After installing a server,
-Remacs retries a previously unavailable LSP without requiring a restart.
+Vimacs retries a previously unavailable LSP without requiring a restart.
 
 **No surprise downloads:** `auto_install = false` and
 `auto_update_days = 0` are the defaults. The single explicit
@@ -519,15 +527,15 @@ with a recorded successful installation/update; nothing checks network
 versions in the background otherwise. Updates may fetch latest package
 versions and execute package-manager install scripts.
 
-**Storage:** Go, npm and Cargo servers install into Remacs' private directory
-(`~/Library/Application Support/Remacs/mason` on macOS or
-`${XDG_DATA_HOME:-~/.local/share}/remacs/mason` on Linux). The LSP client
+**Storage:** Go, npm and Cargo servers install into Vimacs' private directory
+(`~/Library/Application Support/Vimacs/mason` on macOS or
+`${XDG_DATA_HOME:-~/.local/share}/vimacs/mason` on Linux). The LSP client
 uses managed executables in preference to the system PATH.
 
 Rust uses **`rustup component add rust-analyzer rust-src`** rather than
 bundling a second compiler. LuaLS uses **Homebrew** (`brew install
 lua-language-server`), which changes the regular Homebrew environment
-rather than the private Remacs directory; on Linux, install LuaLS via your
+rather than the private Vimacs directory; on Linux, install LuaLS via your
 system package manager if `brew` is unavailable. Running
 `:mason update` on Rust ensures its components are present in the current
 toolchain; **`rustup update` remains a separate, explicit operation**.
@@ -542,7 +550,7 @@ local package list is intentionally small and auditable.
 
 ## Language server support (Lua plugin)
 
-Remacs ships **`plugins/lsp.lua`** for LSP navigation shortcuts; the
+Vimacs ships **`plugins/lsp.lua`** for LSP navigation shortcuts; the
 desired servers and install recipes are configured in **`plugins/mason.lua`**.
 The Rust host **`src/lsp.rs`** handles asynchronous LSP 3.17 JSON-RPC
 over stdio; it starts **one server per language and workspace only when a
@@ -566,7 +574,7 @@ Install rust-analyzer using your Rust toolchain:
 rustup component add rust-analyzer rust-src
 ```
 
-Open a Rust project and run `remacs src/main.rs`. The server starts in the
+Open a Rust project and run `vimacs src/main.rs`. The server starts in the
 background, initializes, opens the current file and processes changes without
 blocking the editor. `gd` works across files and reuses already-open buffers.
 `K` opens documentation next to the cursor in the focused window.
@@ -603,14 +611,14 @@ tool request. Wait for the result before typing a filter.
 
 Rename and text-based code actions open a preview grouped by file. **Ctrl+Y**
 applies the entire preview, including rows hidden by a filter. **Esc** or
-**Ctrl+G** cancels. Remacs checks the targets before applying, keeps the
+**Ctrl+G** cancels. Vimacs checks the targets before applying, keeps the
 current window focused and opens additional files as modified buffers.
 Use **`u`** once in each affected buffer to undo. **`:wa`** writes all changed
 named buffers, including any earlier edits.
 
 The preview accepts local UTF-8 text edits within the server's workspace.
 Overlapping ranges, stale document versions, file operations and actions
-requiring external commands are unsupported. Remacs limits a preview to
+requiring external commands are unsupported. Vimacs limits a preview to
 512 files, 20,000 rows and 32 MiB of combined source and replacement text.
 Unopened files must be at most 8 MiB each.
 
@@ -620,9 +628,9 @@ In a Lua file with LuaLS installed, try typing `requ`. Highlight `require` in
 the completion list and pause briefly. The documentation panel shows the
 signature, return values, description and manual link supplied by LuaLS.
 Press Tab to insert the name, then type `(` to see which argument goes next.
-No extra Remacs plugin is needed.
+No extra Vimacs plugin is needed.
 
-- Remacs requests signature help on `(` and `,` and refreshes it as you edit.
+- Vimacs requests signature help on `(` and `,` and refreshes it as you edit.
   The active parameter is highlighted. Closing a nested call can restore the
   outer signature. **Ctrl+K** in Insert mode or **`:signature`** in Normal mode
   requests help at the current position.
@@ -635,7 +643,7 @@ No extra Remacs plugin is needed.
   open automatically.
 
 The panel fits inside the active split and leaves the cursor and completion
-list visible. When space is tight it may be hidden. Remacs requests missing
+list visible. When space is tight it may be hidden. Vimacs requests missing
 documentation only for the selected suggestion after a short pause and
 ignores late replies after changes to the selection, cursor or buffer.
 
@@ -649,7 +657,7 @@ Use `]d` and `[d` to jump between locations, wrapping around the buffer.
 Open `:diagnostics` or press `SPC l d` to filter messages in the current buffer.
 Choose with the arrow keys and press Enter to jump. `Ctrl+O` returns to the
 previous location. Edits clear old diagnostics, and out-of-date versioned
-reports are ignored. Remacs accepts push diagnostics for open files and retains
+reports are ignored. Vimacs accepts push diagnostics for open files and retains
 up to 2,000 entries per report. Servers that only offer pull diagnostics need
 a separate client request, which this version does not implement.
 
@@ -676,13 +684,13 @@ linked placeholder navigation or completion commands. Resolved documentation
 never changes the edits applied by Tab.
 
 **Memory/CPU design:** One rust-analyzer process is shared by all open Rust
-buffers within a workspace. Remacs uses document revision numbers so ordinary
+buffers within a workspace. Vimacs uses document revision numbers so ordinary
 cursor movement never sends text to the server. Changes are sent as minimal
 Unicode-safe edits with the server's negotiated position encoding (UTF-16 by
 default); no LSP server is started for files outside the configured languages.
 After closing a buffer,
-Remacs informs the language server. External tools such as rust-analyzer are
-not bundled with Remacs.
+Vimacs informs the language server. External tools such as rust-analyzer are
+not bundled with Vimacs.
 
 Repeated navigation requests are deduplicated; superseded requests are canceled
 and outstanding requests have a timeout and a fixed queue limit. Failed or
@@ -697,7 +705,7 @@ server on both Linux and macOS in addition to protocol unit tests.
 
 ## Floating terminal & LazyGit (Lua plugin)
 
-Remacs bundles **`plugins/toggleterm.lua`**, inspired by the configuration
+Vimacs bundles **`plugins/toggleterm.lua`**, inspired by the configuration
 in `dme86/neovim/lua/plugins/toggleterm.lua`. Unlike a shell command that
 takes over the whole screen, it opens a centered popup with a real interactive
 PTY, an ANSI/VT100 renderer and a curved border.
@@ -714,21 +722,21 @@ Its adapter uses the shared runtime; Rust supplies PTY sessions, keyboard input
 and drawing. Modify your runtime copy of `plugins/toggleterm.lua`, then use
 `:reload toggleterm` to customize it. Existing session state survives reload.
 
-LazyGit is an **optional external program**, not bundled with Remacs. On macOS,
-for example: `brew install lazygit`. If it is missing, Remacs shows an error
+LazyGit is an **optional external program**, not bundled with Vimacs. On macOS,
+for example: `brew install lazygit`. If it is missing, Vimacs shows an error
 and continues editing normally.
 
 Each popup session keeps its own working directory and stays alive when hidden.
 Terminal output is buffered in a bounded channel; Rust repaints only changed
 popup lines and restores the editor after the popup closes. The terminal
-is deliberately separate from Remacs' file buffers and doesn't alter or
-automatically save modified documents. Restarting Remacs ends its PTY sessions.
+is deliberately separate from Vimacs' file buffers and doesn't alter or
+automatically save modified documents. Restarting Vimacs ends its PTY sessions.
 
 ## Persistent jumps and named marks
 
-Remacs follows Vim's distinction between a **jumplist** (places you jumped
+Vimacs follows Vim's distinction between a **jumplist** (places you jumped
 from) and a **changelist** (places you edited). Both histories are global
-across buffers in Remacs. Edit one file, switch to another, and return to
+across buffers in Vimacs. Edit one file, switch to another, and return to
 either location with just a shortcut.
 
 | Action | Keys |
@@ -742,14 +750,14 @@ either location with just a shortcut.
 **Example:** edit main.rs, switch to document.rs and edit again. Repeating
 **g;** visits the most recent edit locations even across files. **Ctrl+O**
 moves back through major navigation positions, **Alt+Right** moves forward.
-When a target file is closed, Remacs automatically reopens it. Missing or
+When a target file is closed, Vimacs automatically reopens it. Missing or
 unreadable files are skipped when traversing the jumplist. If a file is
-already open, Remacs reuses that exact buffer, including unsaved edits.
+already open, Vimacs reuses that exact buffer, including unsaved edits.
 
 Locations persist as a small JSON file:
 
-- macOS: **~/Library/Application Support/Remacs/jumps.json**
-- Linux: **${XDG_STATE_HOME:-~/.local/state}/remacs/jumps.json**
+- macOS: **~/Library/Application Support/Vimacs/jumps.json**
+- Linux: **${XDG_STATE_HOME:-~/.local/state}/vimacs/jumps.json**
 
 Only absolute file paths, line/column coordinates, and named marks are
 saved—not unsaved text, document buffers, or undo snapshots. The history
@@ -761,7 +769,7 @@ Removed files do not cause placeholder files to be
 created.
 
 **Difference from Vim:** Vim's changelist is traditionally per buffer and
-its jumplist per window; Remacs deliberately uses a global edit history.
+its jumplist per window; Vimacs deliberately uses a global edit history.
 **Tab changes focus and never traverses jump history.** In legacy PTY mode,
 Ctrl+I and Tab send the same character, so Ctrl+I also performs Tab's focus
 action there. An explicitly reported **Ctrl+I** and **Alt+Right** (Option+Right
@@ -783,7 +791,7 @@ Use **`SPC b t`** or **`:bufferline`** to toggle a compact list of open
 buffers above the minibuffer. It marks the active buffer with `▶` and unsaved
 changes with `●`. The current buffer stays visible on narrow screens.
 The line defaults to off. To enable it on startup, add
-`remacs.commands.run("bufferline", "on")` to `init.lua`.
+`vimacs.commands.run("bufferline", "on")` to `init.lua`.
 
 **`Ctrl+P`** opens the same centered, fuzzy-searchable buffer popup as **`SPC b b`**.
 The previously used buffer is preselected, so **`Ctrl+P`, `Enter`** quickly
@@ -804,7 +812,7 @@ inactive buffers; when none are dirty it shows `●0` and hides the save hint.
 These counters are kept ahead of the filename so they remain visible
 even in narrower terminals.
 
-Remacs checks for changes on disk before writing. If a file changed, disappeared
+Vimacs checks for changes on disk before writing. If a file changed, disappeared
 or was created by another program, the write stops and the buffer stays open.
 This also applies to `:wq` and Save All. Save a separate copy with `:w NEWFILE`
 or explicitly overwrite with `:w!` (current file) or `:w! FILE` (Save As).
@@ -813,7 +821,7 @@ not lock files against concurrent writes.
 
 Use **`SPC b s`** in Normal mode (or **`:wa`** / **`:wall`**) to save
 **all modified, named buffers**, without switching files or losing their
-cursor, scroll, or undo state. If one write fails, Remacs continues saving
+cursor, scroll, or undo state. If one write fails, Vimacs continues saving
 the others and reports the failure; the affected buffer remains dirty.
 Unnamed unsaved buffers are skipped safely and reported so you can name
 and save them explicitly with `:w FILE`.
@@ -892,7 +900,7 @@ incremental renderer so moving between lines does not clear the screen.
 
 Open the project explorer using **SPC o p** (Space, o, p), **SPC f t**,
 **Ctrl+N**, or **:tree**. The tree appears in a narrow left sidebar and
-starts at the working directory you launched Remacs from. You can navigate it
+starts at the working directory you launched Vimacs from. You can navigate it
 with j/k or arrow keys, expand and collapse directories using l/h, and open
 a selected file with Enter. Tab or Esc returns focus to the editor; q
 closes the sidebar. Press . to show/hide dotfiles, r to refresh, and g/G
@@ -900,7 +908,7 @@ to jump to the first/last entry. Opening a different file preserves
 unsaved changes in the original buffer.
 
 The tree is implemented in **plugins/tree.lua** and executed by the shared
-Lua 5.4 runtime (mlua). Rust provides filesystem metadata (`remacs.fs.list`),
+Lua 5.4 runtime (mlua). Rust provides filesystem metadata (`vimacs.fs.list`),
 paints the sidebar, and processes file-open actions. `:reload tree` loads changes
 to its runtime file while preserving the project's navigation state.
 
@@ -937,7 +945,7 @@ gutter, horizontal scrolling and cursor coordinates when the tree is shown.
 ## Syntax-aware function selection
 
 Move your cursor **anywhere inside a function**, press **`vaf`** (Visual,
-around function) or **`SPC v f`** (Space, v, f). Remacs highlights the whole
+around function) or **`SPC v f`** (Space, v, f). Vimacs highlights the whole
 function, from its declaration through its closing delimiter, even with
 nested braces or multiline definitions. The selection is real: press
 **`y`** to copy it to the clipboard, **`d`** to delete it
@@ -958,7 +966,7 @@ syntax highlighting is unaffected.
 
 ## Syntax highlighting
 
-**Enabled by default**, with no plugin installation or configuration. Remacs uses
+**Enabled by default**, with no plugin installation or configuration. Vimacs uses
 [Syntect](https://github.com/trishume/syntect) plus the extended language
 grammars from [two-face](https://docs.rs/two-face/latest/two_face/) (derived
 from bat). This covers Markdown (including fenced code), Rust, C/C++, Python,
@@ -1010,6 +1018,6 @@ to remove it. Development and test profiles skip incremental caches and retain
 line numbers for backtraces.
 
 See [MicroEmacs](https://github.com/mittelmark/microemacs) for the historical
-inspiration. Remacs does not import MicroEmacs source code.
+inspiration. Vimacs does not import MicroEmacs source code.
 
 MIT license.

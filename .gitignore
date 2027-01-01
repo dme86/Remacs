@@ -1,6 +1,6 @@
 /target
 .DS_Store
 *.swp
-/remacs
-/remacs.exe
+/vimacs
+/vimacs.exe
 /*.dSYM/

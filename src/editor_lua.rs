@@ -160,7 +160,7 @@ impl Editor {
     ) -> mlua::Result<T> {
         let runtime = self.lua.clone();
         runtime.set_context(self.lua_context(page_height)?)?;
-        let api: Table = runtime.lua().globals().get("remacs")?;
+        let api: Table = runtime.lua().globals().get("vimacs")?;
         let result = runtime.lua().scope(|scope| {
             let provider = scope.create_function(|lua, id: u64| {
                 let doc = self
@@ -1048,7 +1048,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let root = std::env::temp_dir().join(format!(
-                "remacs-lua-editor-{}-{}-{}",
+                "vimacs-lua-editor-{}-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1095,9 +1095,9 @@ mod tests {
         eval(
             &mut editor,
             r#"
-            remacs.keymap.set("visual", "z", function(ctx)
+            vimacs.keymap.set("visual", "z", function(ctx)
                 assert(ctx.mode == "visual")
-                remacs.state.linewise = ctx.visual_line
+                vimacs.state.linewise = ctx.visual_line
             end)
         "#,
         );
@@ -1106,7 +1106,7 @@ mod tests {
             press(&mut editor, KeyCode::Char('z'));
             eval(
                 &mut editor,
-                &format!("assert(remacs.state.linewise == {linewise})"),
+                &format!("assert(vimacs.state.linewise == {linewise})"),
             );
         }
     }
@@ -1117,13 +1117,13 @@ mod tests {
         eval(
             &mut editor,
             r#"
-            remacs.state.test_calls = 0
-            remacs.commands.add("test-count", function(args, context)
+            vimacs.state.test_calls = 0
+            vimacs.commands.add("test-count", function(args, context)
                 assert(args == "")
-                remacs.state.test_calls = remacs.state.test_calls + 1
-                remacs.state.test_count = context.count
+                vimacs.state.test_calls = vimacs.state.test_calls + 1
+                vimacs.state.test_count = context.count
             end)
-            remacs.keymap.set("normal", "space z", "test-count")
+            vimacs.keymap.set("normal", "space z", "test-count")
             "#,
         );
         for key in ['3', ' ', 'z'] {
@@ -1131,12 +1131,12 @@ mod tests {
         }
         eval(
             &mut editor,
-            "assert(remacs.state.test_calls == 1 and remacs.state.test_count == 3)",
+            "assert(vimacs.state.test_calls == 1 and vimacs.state.test_count == 3)",
         );
         editor.command("test-count");
         eval(
             &mut editor,
-            "assert(remacs.state.test_calls == 2 and remacs.state.test_count == nil)",
+            "assert(vimacs.state.test_calls == 2 and vimacs.state.test_count == nil)",
         );
         assert_eq!(editor.doc.lsp_text(), "text");
     }
@@ -1147,12 +1147,12 @@ mod tests {
         eval(
             &mut editor,
             r#"
-            local id = remacs.buffer.current()
-            local lines = remacs.buffer.get_lines(id)
+            local id = vimacs.buffer.current()
+            local lines = vimacs.buffer.get_lines(id)
             assert(lines[1] == "héllo" and lines[2] == "界")
-            assert(remacs.buffer.get_lines(id, 2, 2)[1] == "界")
-            remacs.buffer.set_lines(id, { "café", "世界" })
-            assert(remacs.buffer.get_lines(id)[1] == "héllo")
+            assert(vimacs.buffer.get_lines(id, 2, 2)[1] == "界")
+            vimacs.buffer.set_lines(id, { "café", "世界" })
+            assert(vimacs.buffer.get_lines(id)[1] == "héllo")
             "#,
         );
         assert_eq!(editor.doc.lsp_text(), "café\n世界");
@@ -1163,9 +1163,9 @@ mod tests {
         eval(
             &mut editor,
             r#"
-            local id = remacs.buffer.current()
-            remacs.buffer.set_cursor(id, 2, 2)
-            remacs.buffer.insert(id, "🙂")
+            local id = vimacs.buffer.current()
+            vimacs.buffer.set_cursor(id, 2, 2)
+            vimacs.buffer.insert(id, "🙂")
             "#,
         );
         assert_eq!(editor.doc.lsp_text(), "héllo\n界🙂");
@@ -1193,8 +1193,8 @@ mod tests {
         eval(
             &mut editor,
             r#"
-            assert(remacs.buffer.get_lines(target_id)[1] == "first 界")
-            remacs.buffer.set_lines(target_id, { "changed 🙂" })
+            assert(vimacs.buffer.get_lines(target_id)[1] == "first 界")
+            vimacs.buffer.set_lines(target_id, { "changed 🙂" })
             "#,
         );
         assert_eq!(editor.buffer_ids[editor.active_slot], active_id);
@@ -1204,7 +1204,7 @@ mod tests {
             editor.buffer_document(first_id).unwrap().lsp_text(),
             "changed 🙂"
         );
-        eval(&mut editor, "remacs.buffer.switch(target_id)");
+        eval(&mut editor, "vimacs.buffer.switch(target_id)");
         editor.command("undo");
         assert_eq!(editor.doc.lsp_text(), "first 界");
         assert_eq!(editor.buffer_ids[editor.active_slot], first_id);
@@ -1220,15 +1220,15 @@ mod tests {
             .globals()
             .set("old_id", original_id)
             .unwrap();
-        eval(&mut editor, "remacs.buffer.close(old_id, false)");
+        eval(&mut editor, "vimacs.buffer.close(old_id, false)");
         assert_ne!(editor.buffer_ids[editor.active_slot], original_id);
         assert!(editor.buffer_document(original_id).is_none());
-        editor.command("lua remacs.buffer.set_lines(old_id, {'wrong buffer'})");
+        editor.command("lua vimacs.buffer.set_lines(old_id, {'wrong buffer'})");
         assert!(editor.message.contains("buffer no longer exists"));
         assert_eq!(editor.doc.lsp_text(), "");
         eval(
             &mut editor,
-            "assert(#remacs.buffer.list() == 1 and remacs.buffer.current() ~= old_id)",
+            "assert(#vimacs.buffer.list() == 1 and vimacs.buffer.current() ~= old_id)",
         );
     }
 
@@ -1247,19 +1247,19 @@ mod tests {
         eval(
             &mut editor,
             r#"
-            remacs.state.saved_count = 0
-            remacs.hooks.add("buffer_saved", "test.saved", function(event)
-                assert(event.id == remacs.buffer.current())
+            vimacs.state.saved_count = 0
+            vimacs.hooks.add("buffer_saved", "test.saved", function(event)
+                assert(event.id == vimacs.buffer.current())
                 assert(event.path == expected_path)
-                remacs.state.saved_count = remacs.state.saved_count + 1
+                vimacs.state.saved_count = vimacs.state.saved_count + 1
             end)
-            remacs.buffer.insert(remacs.buffer.current(), "changed ")
+            vimacs.buffer.insert(vimacs.buffer.current(), "changed ")
             "#,
         );
         editor.command("w");
         assert!(!editor.doc.dirty);
         editor.command("w");
-        eval(&mut editor, "assert(remacs.state.saved_count == 2)");
+        eval(&mut editor, "assert(vimacs.state.saved_count == 2)");
         assert_eq!(std::fs::read_to_string(path).unwrap(), "changed initial");
     }
 
@@ -1269,8 +1269,8 @@ mod tests {
         eval(
             &mut editor,
             r#"
-            remacs.commands.add("broken-plugin", function()
-                remacs.buffer.set_lines(remacs.buffer.current(), { "discard this" })
+            vimacs.commands.add("broken-plugin", function()
+                vimacs.buffer.set_lines(vimacs.buffer.current(), { "discard this" })
                 error("plugin failure")
             end)
             "#,
@@ -1281,7 +1281,7 @@ mod tests {
         assert!(editor.undo.is_empty());
         eval(
             &mut editor,
-            "remacs.buffer.insert(remacs.buffer.current(), 'still working ')",
+            "vimacs.buffer.insert(vimacs.buffer.current(), 'still working ')",
         );
         assert_eq!(editor.doc.lsp_text(), "still working keep this 界");
     }
@@ -1297,20 +1297,20 @@ mod tests {
         eval(
             &mut editor,
             r#"
-            local tree = require("remacs.tree")
+            local tree = require("vimacs.tree")
             tree.on_key = function(key)
                 assert(key == "j")
-                local id = remacs.buffer.current()
+                local id = vimacs.buffer.current()
                 assert(id == expected_id)
-                assert(remacs.buffer.get(id).path == expected_path)
-                assert(remacs.buffer.get_lines(id)[1] == "fresh 界")
-                remacs.state.tree_buffer_id = id
-                remacs.buffer.insert(id, "tree ")
+                assert(vimacs.buffer.get(id).path == expected_path)
+                assert(vimacs.buffer.get_lines(id)[1] == "fresh 界")
+                vimacs.state.tree_buffer_id = id
+                vimacs.buffer.insert(id, "tree ")
                 return { action = "editor" }
             end
-            remacs.hooks.add("buffer_change", "test.lazy-hook", function(event)
-                assert(event.id == remacs.buffer.current())
-                remacs.state.hook_line = remacs.buffer.get_lines(event.id)[1]
+            vimacs.hooks.add("buffer_change", "test.lazy-hook", function(event)
+                assert(event.id == vimacs.buffer.current())
+                vimacs.state.hook_line = vimacs.buffer.get_lines(event.id)[1]
             end)
             "#,
         );
@@ -1334,13 +1334,13 @@ mod tests {
         press(&mut editor, KeyCode::Char('j'));
         assert_eq!(editor.doc.lsp_text(), "tree fresh 界");
         assert!(!editor.tree.as_ref().unwrap().focused);
-        editor.command("lua remacs.buffer.insert(remacs.buffer.current(), 'command ')");
+        editor.command("lua vimacs.buffer.insert(vimacs.buffer.current(), 'command ')");
         assert_eq!(editor.doc.lsp_text(), "tree command fresh 界");
         eval(
             &mut editor,
             r#"
-            assert(remacs.state.tree_buffer_id == expected_id)
-            assert(remacs.state.hook_line == "tree command fresh 界")
+            assert(vimacs.state.tree_buffer_id == expected_id)
+            assert(vimacs.state.hook_line == "tree command fresh 界")
             "#,
         );
     }
@@ -1351,11 +1351,11 @@ mod tests {
         let plugin = project.file(
             "test-plugin.lua",
             r#"
-            remacs.state.reload_test = remacs.state.reload_test or { loads = 0 }
-            remacs.state.reload_test.loads = remacs.state.reload_test.loads + 1
-            remacs.commands.add("old-plugin", function() remacs.message("old") end)
-            remacs.keymap.set("normal", "space z", "old-plugin")
-            remacs.keymap.set("normal", "space y", "old-plugin")
+            vimacs.state.reload_test = vimacs.state.reload_test or { loads = 0 }
+            vimacs.state.reload_test.loads = vimacs.state.reload_test.loads + 1
+            vimacs.commands.add("old-plugin", function() vimacs.message("old") end)
+            vimacs.keymap.set("normal", "space z", "old-plugin")
+            vimacs.keymap.set("normal", "space y", "old-plugin")
             "#,
         );
         let mut editor = editor("unchanged");
@@ -1367,16 +1367,16 @@ mod tests {
         std::fs::write(
             &plugin,
             r#"
-            remacs.state.reload_test.loads = remacs.state.reload_test.loads + 1
-            remacs.commands.add("new-plugin", function() remacs.message("new") end)
-            remacs.keymap.set("normal", "space z", "new-plugin")
+            vimacs.state.reload_test.loads = vimacs.state.reload_test.loads + 1
+            vimacs.commands.add("new-plugin", function() vimacs.message("new") end)
+            vimacs.keymap.set("normal", "space z", "new-plugin")
             "#,
         )
         .unwrap();
         editor.command(&format!("reload {}", plugin.display()));
         eval(
             &mut editor,
-            "assert(not remacs.commands.run('old-plugin')); assert(remacs.keymap.list()['normal:space y'] == nil); assert(remacs.state.reload_test.loads == 2)",
+            "assert(not vimacs.commands.run('old-plugin')); assert(vimacs.keymap.list()['normal:space y'] == nil); assert(vimacs.state.reload_test.loads == 2)",
         );
         for key in [' ', 'z'] {
             press(&mut editor, KeyCode::Char(key));
@@ -1385,8 +1385,8 @@ mod tests {
         std::fs::write(
             &plugin,
             r#"
-            remacs.commands.add("new-plugin", function() remacs.message("broken") end)
-            remacs.buffer.set_lines(remacs.buffer.current(), { "bad reload" })
+            vimacs.commands.add("new-plugin", function() vimacs.message("broken") end)
+            vimacs.buffer.set_lines(vimacs.buffer.current(), { "bad reload" })
             error("reload rejected")
             "#,
         )
@@ -1398,7 +1398,7 @@ mod tests {
             press(&mut editor, KeyCode::Char(key));
         }
         assert_eq!(editor.message, "new");
-        eval(&mut editor, "assert(remacs.state.reload_test.loads == 2)");
+        eval(&mut editor, "assert(vimacs.state.reload_test.loads == 2)");
     }
     #[test]
     fn deleting_empty_visual_selection_preserves_register_and_clipboard() {
@@ -1416,13 +1416,13 @@ mod tests {
         let mut editor = Editor::new(Document::from_text("first"));
         let previous = editor.buffer_ids[0];
         let root =
-            std::env::temp_dir().join(format!("remacs-close-inactive-{}", std::process::id()));
+            std::env::temp_dir().join(format!("vimacs-close-inactive-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         editor.open(root.join("second.txt").to_string_lossy().into_owned());
         let active = editor.buffer_ids[editor.active_slot];
         editor.begin_insert();
         editor.doc.insert_text("text");
-        editor.command(&format!("lua remacs.buffer.close({previous})"));
+        editor.command(&format!("lua vimacs.buffer.close({previous})"));
         assert_eq!(editor.buffer_ids, [active]);
         assert_eq!(editor.mode, Mode::Insert);
         assert_eq!((editor.doc.row, editor.doc.col), (0, 4));
@@ -1437,14 +1437,14 @@ mod tests {
         eval(
             &mut editor,
             r#"
-            remacs.state.original_window = remacs.window.current()
-            local windows = remacs.window.list()
+            vimacs.state.original_window = vimacs.window.current()
+            local windows = vimacs.window.list()
             assert(#windows == 1 and windows[1].active)
-            assert(windows[1].buffer == remacs.buffer.current())
+            assert(windows[1].buffer == vimacs.buffer.current())
             assert(windows[1].row == 1 and windows[1].col == 1)
             windows[1].weight = 999999
-            remacs.window.split()
-            assert(#remacs.window.list() == 1, "writes are deferred")
+            vimacs.window.split()
+            assert(#vimacs.window.list() == 1, "writes are deferred")
         "#,
         );
         assert_eq!(editor.windows.len(), 2);
@@ -1456,18 +1456,18 @@ mod tests {
         eval(
             &mut editor,
             r#"
-            local windows = remacs.window.list()
+            local windows = vimacs.window.list()
             assert(#windows == 2 and windows[2].active)
             assert(windows[1].id ~= windows[2].id)
             assert(windows[1].buffer == windows[2].buffer)
             assert(windows[1].weight ~= 999999)
-            remacs.window.focus(remacs.state.original_window)
+            vimacs.window.focus(vimacs.state.original_window)
         "#,
         );
         assert_eq!(editor.active_window, 0);
         eval(
             &mut editor,
-            "assert(remacs.window.current() == remacs.state.original_window)",
+            "assert(vimacs.window.current() == vimacs.state.original_window)",
         );
     }
 
@@ -1477,7 +1477,7 @@ mod tests {
         editor.screen.size = Some((120, 24));
         let first = editor.active_window_id();
         editor.command("vsplit");
-        eval(&mut editor, "remacs.buffer.insert(nil, 'new ')");
+        eval(&mut editor, "vimacs.buffer.insert(nil, 'new ')");
         assert_eq!(editor.doc.lsp_text(), "new original");
         assert!(editor.window_focus(first));
         assert_eq!(editor.doc.lsp_text(), "new original");
@@ -1497,7 +1497,7 @@ mod tests {
         editor.command(&format!("vs {}", second.display()));
         assert_eq!(editor.windows.len(), 2);
         assert!(editor.doc.path.as_ref().unwrap().ends_with("two.txt"));
-        eval(&mut editor, "remacs.buffer.insert(nil, 'changed ')");
+        eval(&mut editor, "vimacs.buffer.insert(nil, 'changed ')");
         editor.command("close");
         assert_eq!(editor.windows.len(), 1);
         assert_eq!(editor.buffer_ids.len(), 2);
@@ -1517,7 +1517,7 @@ mod tests {
         let active = editor.active_window_id();
         editor.begin_insert();
         editor.doc.col = 3;
-        editor.command(&format!("lua remacs.window.close({first})"));
+        editor.command(&format!("lua vimacs.window.close({first})"));
         assert_eq!(editor.windows.len(), 1);
         assert_eq!(editor.active_window_id(), active);
         assert_eq!(editor.mode, Mode::Insert);
@@ -1534,11 +1534,11 @@ mod tests {
         eval(
             &mut editor,
             r#"
-            remacs.state.window_events = {}
-            remacs.hooks.add("window_change", "test.windows", function(event)
-                assert(event.current == remacs.window.current())
-                assert(event.count == #remacs.window.list())
-                table.insert(remacs.state.window_events, event.count)
+            vimacs.state.window_events = {}
+            vimacs.hooks.add("window_change", "test.windows", function(event)
+                assert(event.current == vimacs.window.current())
+                assert(event.count == #vimacs.window.list())
+                table.insert(vimacs.state.window_events, event.count)
             end)
         "#,
         );
@@ -1567,7 +1567,7 @@ mod tests {
             "legacy C-x C-f remains intact"
         );
         editor.prompt = None;
-        eval(&mut editor, "assert(#remacs.state.window_events >= 5)");
+        eval(&mut editor, "assert(#vimacs.state.window_events >= 5)");
     }
 
     #[test]
@@ -1577,8 +1577,8 @@ mod tests {
         eval(
             &mut editor,
             r#"
-            remacs.commands.add("bad-window", function()
-                remacs.window.split()
+            vimacs.commands.add("bad-window", function()
+                vimacs.window.split()
                 error("do not apply")
             end)
         "#,
@@ -1586,7 +1586,7 @@ mod tests {
         editor.command("bad-window");
         assert_eq!(editor.windows.len(), 1);
         assert!(editor.message.contains("do not apply"));
-        editor.command("lua remacs.window.focus(999999)");
+        editor.command("lua vimacs.window.focus(999999)");
         assert_eq!(editor.windows.len(), 1);
         assert!(editor.message.contains("window no longer exists"));
     }

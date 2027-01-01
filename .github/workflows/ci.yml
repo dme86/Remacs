@@ -28,11 +28,11 @@ jobs:
       - name: Install real rust-analyzer and standard-library sources
         run: rustup component add rust-analyzer rust-src
       - name: Real rust-analyzer LSP integration (definition and completion)
-        run: REMACS_LSP_TRACE=1 cargo test actual_rust_analyzer_ -- --ignored --nocapture
+        run: VIMACS_LSP_TRACE=1 cargo test actual_rust_analyzer_ -- --ignored --nocapture
       - name: Test staged installation and terminal clipboard
         run: |
           make install PREFIX=/usr DESTDIR="$RUNNER_TEMP/stage"
-          binary="$RUNNER_TEMP/stage/usr/bin/remacs"
+          binary="$RUNNER_TEMP/stage/usr/bin/vimacs"
           "$binary" --version
           python3 tests/clipboard_smoke.py "$binary"
       - name: Verify native macOS yanks with pbpaste
@@ -40,19 +40,19 @@ jobs:
         timeout-minutes: 2
         env:
           LC_ALL: en_US.UTF-8
-        run: python3 tests/clipboard_smoke.py "$RUNNER_TEMP/stage/usr/bin/remacs" --ci-desktop
+        run: python3 tests/clipboard_smoke.py "$RUNNER_TEMP/stage/usr/bin/vimacs" --ci-desktop
       - name: Verify X11 yanks with xclip
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends xvfb xauth xclip sway wl-clipboard
-          binary="$RUNNER_TEMP/stage/usr/bin/remacs"
+          binary="$RUNNER_TEMP/stage/usr/bin/vimacs"
           xvfb-run -a env -u WAYLAND_DISPLAY python3 tests/clipboard_smoke.py "$binary" --ci-desktop
       - name: Verify native Wayland yanks on an isolated compositor
         if: runner.os == 'Linux'
         timeout-minutes: 2
         run: |
-          binary="$RUNNER_TEMP/stage/usr/bin/remacs"
+          binary="$RUNNER_TEMP/stage/usr/bin/vimacs"
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
           printf '%s\n' 'xwayland disable' 'seat seat0 fallback true' > "$RUNNER_TEMP/sway.conf"
@@ -70,7 +70,7 @@ jobs:
             if [ -S "$socket" ]; then export WAYLAND_DISPLAY="${socket##*/}"; break; fi
           done
           test -n "$WAYLAND_DISPLAY"
-          echo 'Checking Wayland session before starting Remacs'
+          echo 'Checking Wayland session before starting Vimacs'
           printf 'ready' | timeout 5 wl-copy --type 'text/plain;charset=utf-8'
           test "$(timeout 5 wl-paste --no-newline)" = ready
           echo 'Wayland clipboard ready'
@@ -78,4 +78,4 @@ jobs:
       - name: Test uninstall
         run: |
           make uninstall PREFIX=/usr DESTDIR="$RUNNER_TEMP/stage"
-          test ! -e "$RUNNER_TEMP/stage/usr/bin/remacs"
+          test ! -e "$RUNNER_TEMP/stage/usr/bin/vimacs"

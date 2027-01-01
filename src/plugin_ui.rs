@@ -112,7 +112,7 @@ impl Editor {
                 PluginEvent::Changed { name, updated } => {
                     self.plugin_restart_required = true;
                     format!(
-                        "Plugin {} {name}; restart Remacs to activate",
+                        "Plugin {} {name}; restart Vimacs to activate",
                         if updated { "updated" } else { "installed" }
                     )
                 }
@@ -161,7 +161,7 @@ impl Editor {
                     }
                 })
                 .chain(bundled.into_iter().map(|(name, action)| {
-                    format!("{name} · bundled · :{action} · updates with Remacs")
+                    format!("{name} · bundled · :{action} · updates with Vimacs")
                 }))
                 .collect(),
             total_matches: total,
@@ -281,7 +281,7 @@ impl Editor {
                     if let Some(name) = selected {
                         self.plugins_command(&format!("update {name}"));
                     } else if builtin.is_some() {
-                        self.message = "Bundled plugins update with Remacs".into();
+                        self.message = "Bundled plugins update with Vimacs".into();
                     }
                 }
                 KeyCode::Char('r') => self.plugins_command("check"),
@@ -355,7 +355,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = env::temp_dir().join(format!(
-                "remacs-plugin-ui-{}-{}-{}",
+                "vimacs-plugin-ui-{}-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -584,7 +584,7 @@ mod tests {
         assert!(editor.prompt.is_none() && editor.plugin_picker.is_some());
 
         // Exercise the focused-PTY routing guard without starting a child.
-        editor.command("lua remacs.state.toggleterm.active = 'shell'");
+        editor.command("lua vimacs.state.toggleterm.active = 'shell'");
         press(&mut editor, KeyCode::Char('q'));
         press(&mut editor, KeyCode::Tab);
         press(&mut editor, KeyCode::Esc);
@@ -654,23 +654,23 @@ mod tests {
             .with_lua(22, |runtime| {
                 runtime.eval(
                     r#"
-                local snapshot = remacs.plugins.list()
+                local snapshot = vimacs.plugins.list()
                 assert(#snapshot == 0)
                 snapshot[1] = { name = 'local-only', status = 'changed' }
-                assert(#remacs.plugins.list() == 0)
+                assert(#vimacs.plugins.list() == 0)
                 -- Supply one host-context fixture without registering or
                 -- installing a repository; both levels must be copied.
-                remacs._context.plugins[1] = { name = 'fixture', status = 'registered' }
-                local populated = remacs.plugins.list()
+                vimacs._context.plugins[1] = { name = 'fixture', status = 'registered' }
+                local populated = vimacs.plugins.list()
                 populated[1].name, populated[1].status = 'changed', 'changed'
-                assert(remacs.plugins.list()[1].name == 'fixture')
-                assert(remacs.plugins.list()[1].status == 'registered')
-                remacs._context.plugins[1] = nil
-                remacs.commands.add('broken-plugin-management', function()
-                    remacs.plugins.add({ name = 'demo', repo = 'https://example.invalid/demo.git' })
-                    remacs.plugins.install('demo')
-                    remacs.plugins.check()
-                    remacs.message('must not escape')
+                assert(vimacs.plugins.list()[1].name == 'fixture')
+                assert(vimacs.plugins.list()[1].status == 'registered')
+                vimacs._context.plugins[1] = nil
+                vimacs.commands.add('broken-plugin-management', function()
+                    vimacs.plugins.add({ name = 'demo', repo = 'https://example.invalid/demo.git' })
+                    vimacs.plugins.install('demo')
+                    vimacs.plugins.check()
+                    vimacs.message('must not escape')
                     error('plugin management callback failed')
                 end)
             "#,

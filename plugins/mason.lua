@@ -1,9 +1,9 @@
--- Remacs Mason-like language-server manager.
+-- Vimacs Mason-like language-server manager.
 -- This file is the single source of truth for enabled languages, LSP commands,
 -- root markers and installation recipes. No network activity on editor startup
 -- unless auto_install or auto_update_days is explicitly enabled.
 --
--- The managed installers (Go/npm/Cargo) write inside Remacs' data directory.
+-- The managed installers (Go/npm/Cargo) write inside Vimacs' data directory.
 -- Rustup and Homebrew are external toolchain/system package managers.
 local M = {
   ensure_installed = {
@@ -35,7 +35,7 @@ local M = {
       files = {"lua"},
       roots = {".luarc.json", ".luarc.jsonc", ".git"},
       cmd = {"lua-language-server"},
-      -- Homebrew installs to its normal prefix, not Remacs' private folder.
+      -- Homebrew installs to its normal prefix, not Vimacs' private folder.
       -- Linux users can install this binary with their package manager and
       -- then remove lua_ls from ensure_installed if brew isn't available.
       install = {kind = "brew", package = "lua-language-server"},
@@ -131,9 +131,9 @@ function M.server_for(extension)
   end
 end
 
-remacs.commands.add("mason", function(args)
-  remacs.core("mason", { args = args })
+vimacs.commands.add("mason", function(args)
+  vimacs.core("mason", { args = args })
 end)
-remacs.keymap.set("normal", "<leader> l m", "mason")
+vimacs.keymap.set("normal", "<leader> l m", "mason")
 
 return M

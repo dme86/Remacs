@@ -22,7 +22,7 @@ impl Clipboard {
     pub fn new() -> Self {
         Self {
             #[cfg(not(test))]
-            osc52: std::env::var("REMACS_CLIPBOARD").as_deref() == Ok("osc52"),
+            osc52: std::env::var("VIMACS_CLIPBOARD").as_deref() == Ok("osc52"),
             ..Self::default()
         }
     }
@@ -133,7 +133,7 @@ fn linux_writer(wayland: bool, x11: bool) -> Option<(&'static str, &'static [&'s
 fn pipe_copy(command: &mut Command, text: &str) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
-        // The helper may keep serving clipboard requests after Remacs exits.
+        // The helper may keep serving clipboard requests after Vimacs exits.
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }

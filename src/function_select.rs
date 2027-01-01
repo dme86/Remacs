@@ -2,7 +2,7 @@
 //!
 //! This parser runs only when a function-selection command is issued, never on
 //! every cursor movement. Result coordinates are Unicode-char offsets, matching
-//! Remacs' Document rather than Tree-sitter's UTF-8 byte offsets.
+//! Vimacs' Document rather than Tree-sitter's UTF-8 byte offsets.
 use std::path::Path;
 
 use crate::document::Document;

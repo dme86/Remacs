@@ -1,28 +1,28 @@
--- Remacs' default editor policy. Rust implements the named primitives below;
+-- Vimacs' default editor policy. Rust implements the named primitives below;
 -- commands and keys are ordinary Lua registrations and may be replaced in init.lua.
 local M = {}
 
 local function native(name)
   return function(_, context)
-    remacs.core(name, context)
+    vimacs.core(name, context)
   end
 end
 
 local function command(name, action)
-  remacs.commands.add(name, native(action or name))
+  vimacs.commands.add(name, native(action or name))
 end
 
 local function bind(mode, keys, name)
-  remacs.keymap.set(mode, keys, name)
+  vimacs.keymap.set(mode, keys, name)
 end
 
-remacs.commands.add("signature", function(args)
-  remacs.core("signature", { args = args })
+vimacs.commands.add("signature", function(args)
+  vimacs.core("signature", { args = args })
 end)
 bind("insert", "ctrl-k", "signature")
 
-remacs.commands.add("plugins", function(args)
-  remacs.core("plugins", { args = args })
+vimacs.commands.add("plugins", function(args)
+  vimacs.core("plugins", { args = args })
 end)
 
 for _, name in ipairs({
@@ -47,14 +47,14 @@ for _, name in ipairs({
   command(name)
 end
 
-remacs.commands.add("buffer_close", function(_, context)
-  remacs.core("buffer_close", context)
+vimacs.commands.add("buffer_close", function(_, context)
+  vimacs.core("buffer_close", context)
 end)
 
 -- Command-minibuffer aliases share the same registry as user commands.
 for _, name in ipairs({ "w", "w!" }) do
-  remacs.commands.add(name, function(args)
-    remacs.core("save", { path = args ~= "" and args or nil, force = name == "w!" })
+  vimacs.commands.add(name, function(args)
+    vimacs.core("save", { path = args ~= "" and args or nil, force = name == "w!" })
   end)
 end
 for _, name in ipairs({ "wa", "wall" }) do command(name, "save_all") end
@@ -62,30 +62,30 @@ command("q", "quit")
 command("q!", "quit_force")
 command("wq", "write_quit")
 command("x", "write_quit")
-remacs.commands.add("e", function(args)
-  if args ~= "" then remacs.core("open", { path = args }) end
+vimacs.commands.add("e", function(args)
+  if args ~= "" then vimacs.core("open", { path = args }) end
 end)
 for _, name in ipairs({ "buffers", "ls" }) do command(name, "buffer_picker") end
 for _, name in ipairs({ "bn", "bnext" }) do command(name, "buffer_next") end
 for _, name in ipairs({ "bp", "bprev" }) do command(name, "buffer_previous") end
 command("b#", "buffer_last")
-remacs.commands.add("bd", function() remacs.core("buffer_close", { force = false }) end)
-remacs.commands.add("bd!", function() remacs.core("buffer_close", { force = true }) end)
-remacs.commands.add("syntax", function(args) remacs.core("syntax", { args = args }) end)
+vimacs.commands.add("bd", function() vimacs.core("buffer_close", { force = false }) end)
+vimacs.commands.add("bd!", function() vimacs.core("buffer_close", { force = true }) end)
+vimacs.commands.add("syntax", function(args) vimacs.core("syntax", { args = args }) end)
 
 for _, name in ipairs({ "vsplit", "vs" }) do
-  remacs.commands.add(name, function(args)
-    remacs.core("window_split", { path = args ~= "" and args or nil })
+  vimacs.commands.add(name, function(args)
+    vimacs.core("window_split", { path = args ~= "" and args or nil })
   end)
 end
 for _, name in ipairs({ "split", "sp" }) do
-  remacs.commands.add(name, function(args)
-    remacs.core("window_hsplit", { path = args ~= "" and args or nil })
+  vimacs.commands.add(name, function(args)
+    vimacs.core("window_hsplit", { path = args ~= "" and args or nil })
   end)
 end
 command("only", "window_only")
 command("close", "window_close")
-remacs.commands.add("wincmd", function(args, context)
+vimacs.commands.add("wincmd", function(args, context)
   local operation = {
     s = "window_hsplit", j = "window_down", k = "window_up",
     ["+"] = "window_taller", ["-"] = "window_shorter", v = "window_split", w = "window_next", W = "window_previous",
@@ -93,8 +93,8 @@ remacs.commands.add("wincmd", function(args, context)
     [">"] = "window_grow", ["<"] = "window_shrink", ["="] = "window_equalize",
   }
   local action = operation[args]
-  if action then remacs.core(action, context)
-  else remacs.message("Usage: wincmd s|v|w|W|h|j|k|l|c|o|>|<|+|-|=") end
+  if action then vimacs.core(action, context)
+  else vimacs.message("Usage: wincmd s|v|w|W|h|j|k|l|c|o|>|<|+|-|=") end
 end)
 
 
@@ -135,37 +135,37 @@ for keys, name in pairs({
 }) do bind("normal", keys, name) end
 
 for _, name in ipairs({ "markdown", "md", "MarkdownPreview" }) do
-  remacs.commands.add(name, function(args)
-    remacs.core("markdown", { args = args })
+  vimacs.commands.add(name, function(args)
+    vimacs.core("markdown", { args = args })
   end)
 end
 bind("normal", "<leader> m p", "markdown")
-remacs.commands.add("markdown_browser", function()
-  remacs.core("markdown", { args = "browser" })
+vimacs.commands.add("markdown_browser", function()
+  vimacs.core("markdown", { args = "browser" })
 end)
 bind("normal", "<leader> m b", "markdown_browser")
 for _, mode in ipairs({ "normal", "visual", "insert" }) do
   bind(mode, "f5", "markdown")
   for _, dir in ipairs({ "up", "down" }) do
-    bind(mode, "alt-" .. dir, function() remacs.core("markdown", { args = dir }) end)
+    bind(mode, "alt-" .. dir, function() vimacs.core("markdown", { args = dir }) end)
   end
 end
 
 command("help", "context_help")
 bind("normal", "f1", "help")
 bind("normal", "<leader> ?", "help")
-remacs.commands.add("bufferline", function(args)
-  remacs.core("bufferline", { args = args })
+vimacs.commands.add("bufferline", function(args)
+  vimacs.core("bufferline", { args = args })
 end)
 bind("normal", "<leader> b t", "bufferline")
 
-remacs.commands.add("leader", function(args)
-  if args ~= "" then remacs.keymap.set_leader(args) end
-  remacs.message("Leader = " .. remacs.keymap.leader() .. "  ·  :leader space / :leader , / :leader f6")
+vimacs.commands.add("leader", function(args)
+  if args ~= "" then vimacs.keymap.set_leader(args) end
+  vimacs.message("Leader = " .. vimacs.keymap.leader() .. "  ·  :leader space / :leader , / :leader f6")
 end)
-remacs.commands.add("winmod", function(args)
-  if args ~= "" then remacs.keymap.set_winmod(args) end
-  remacs.message("Window modifier = " .. remacs.keymap.winmod() ..
+vimacs.commands.add("winmod", function(args)
+  if args ~= "" then vimacs.keymap.set_winmod(args) end
+  vimacs.message("Window modifier = " .. vimacs.keymap.winmod() ..
     "  ·  hjkl Focus  HJKL Resize  s/d Split  w Cycle  e Equalize  1-9 Window  n/p Buffer")
 end)
 
@@ -182,14 +182,14 @@ for key, action in pairs({
 for key, action in pairs({ j = "window_down", k = "window_up" }) do
   bind("normal", "<winmod>-" .. key, function(context)
     if #(context.windows or {}) > 1 then
-      remacs.commands.run(action)
+      vimacs.commands.run(action)
     else
-      remacs.commands.run(key == "j" and "buffer_next" or "buffer_previous")
+      vimacs.commands.run(key == "j" and "buffer_next" or "buffer_previous")
     end
   end)
 end
 for id = 1, 9 do
-  bind("normal", "<winmod>-" .. id, function() remacs.window.focus(id) end)
+  bind("normal", "<winmod>-" .. id, function() vimacs.window.focus(id) end)
 end
 
 -- Doom-style window leader and Vim's Ctrl+W use the same Lua commands.

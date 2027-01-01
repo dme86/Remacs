@@ -2,7 +2,7 @@
 
 Cargo's package metadata defines the version, executable name and repository
 used by the updater. Keep the Git tag identical to the version with a leading
-`v`. The first planned stable tag is `v0.1.0`.
+`v`. The first Vimacs tag is planned as `v0.2.0`.
 
 | Change | Example |
 | --- | --- |
@@ -33,8 +33,8 @@ Only a **tag push** publishes. For the initial release, from a clean checkout
 of the intended commit on `main`, run
 
 ```sh
-git tag -a v0.1.0 -m "Release v0.1.0"
-git push origin refs/tags/v0.1.0
+git tag -a v0.2.0 -m "Release v0.2.0"
+git push origin refs/tags/v0.2.0
 ```
 
 The workflow rejects a version mismatch. It waits for all four builds before
@@ -59,7 +59,7 @@ permissions. For example, on Apple Silicon with the first stable release
 
 ```sh
 mkdir -p "$HOME/.local/bin"
-install -m 755 remacs-v0.1.0-aarch64-apple-darwin "$HOME/.local/bin/remacs"
+install -m 755 vimacs-v0.2.0-aarch64-apple-darwin "$HOME/.local/bin/vimacs"
 ```
 
 The checksum checks download integrity. The updater trusts the repository's

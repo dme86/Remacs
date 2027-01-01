@@ -27,7 +27,7 @@ pub struct LuaRuntime {
 impl LuaRuntime {
     pub fn new(root: &Path) -> mlua::Result<Self> {
         let config_dir = if cfg!(test) {
-            std::env::temp_dir().join(format!("remacs-no-user-config-{}", std::process::id()))
+            std::env::temp_dir().join(format!("vimacs-no-user-config-{}", std::process::id()))
         } else {
             default_config_dir()
         };
@@ -62,7 +62,7 @@ impl LuaRuntime {
             },
         )?;
         runtime.install_host(root)?;
-        runtime.lua.load(API).set_name("remacs/api.lua").exec()?;
+        runtime.lua.load(API).set_name("vimacs/api.lua").exec()?;
         runtime.install_loaders()?;
         let mut errors = Vec::new();
         for name in ["mason", "lsp", "toggleterm", "tree", "defaults"] {
@@ -81,10 +81,10 @@ impl LuaRuntime {
     }
 
     fn install_host(&self, root: &Path) -> mlua::Result<()> {
-        let remacs = self.lua.create_table()?;
-        remacs.set("root", root.to_string_lossy().into_owned())?;
-        remacs.set("config_dir", self.config_dir.to_string_lossy().into_owned())?;
-        remacs.set("_embedded_only", self.lua.create_table()?)?;
+        let vimacs = self.lua.create_table()?;
+        vimacs.set("root", root.to_string_lossy().into_owned())?;
+        vimacs.set("config_dir", self.config_dir.to_string_lossy().into_owned())?;
+        vimacs.set("_embedded_only", self.lua.create_table()?)?;
         let filesystem = self.lua.create_table()?;
         filesystem.set(
             "list",
@@ -114,8 +114,8 @@ impl LuaRuntime {
                 Ok(result)
             })?,
         )?;
-        remacs.set("fs", filesystem)?;
-        self.lua.globals().set("remacs", remacs)?;
+        vimacs.set("fs", filesystem)?;
+        self.lua.globals().set("vimacs", vimacs)?;
         Ok(())
     }
 
@@ -135,7 +135,7 @@ impl LuaRuntime {
         )?;
         let mut paths = vec![self.config_dir.join("plugins")];
         if !cfg!(test) {
-            if let Some(value) = std::env::var_os("REMACS_RUNTIME_PATH") {
+            if let Some(value) = std::env::var_os("VIMACS_RUNTIME_PATH") {
                 paths.extend(std::env::split_paths(&value));
             }
         }
@@ -154,11 +154,11 @@ impl LuaRuntime {
                 paths.pop();
                 paths.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lua"));
             }
-            let module_name = format!("remacs.{name}");
+            let module_name = format!("vimacs.{name}");
             let registered_name = module_name.clone();
             let loader = self.lua.create_function(move |lua, _: mlua::MultiValue| {
-                let remacs: Table = lua.globals().get("remacs")?;
-                let embedded_only: Table = remacs.get("_embedded_only")?;
+                let vimacs: Table = lua.globals().get("vimacs")?;
+                let embedded_only: Table = vimacs.get("_embedded_only")?;
                 let skip = embedded_only.get::<Option<bool>>(name)?.unwrap_or(false);
                 let found = if skip {
                     None
@@ -176,7 +176,7 @@ impl LuaRuntime {
                     None => (embedded.to_owned(), format!("builtin/{name}.lua")),
                 };
                 let chunk = lua.load(&source).set_name(&label).into_function()?;
-                let module: Table = remacs
+                let module: Table = vimacs
                     .get::<Function>("_with_owner")?
                     .call((module_name.clone(), chunk))?;
                 let functions: &[&str] = match name {
@@ -238,9 +238,9 @@ impl LuaRuntime {
             };
             runtime.load_config()
         })?;
-        let remacs = self.api()?;
-        remacs.set("_host_load", load)?;
-        remacs.set("_host_config", config)?;
+        let vimacs = self.api()?;
+        vimacs.set("_host_load", load)?;
+        vimacs.set("_host_config", config)?;
         Ok(())
     }
 
@@ -250,7 +250,7 @@ impl LuaRuntime {
     }
 
     fn api(&self) -> mlua::Result<Table> {
-        self.lua.globals().get("remacs")
+        self.lua.globals().get("vimacs")
     }
 
     pub fn lua(&self) -> &Lua {
@@ -274,10 +274,10 @@ impl LuaRuntime {
 
     pub fn table(&self, name: &str) -> mlua::Result<Table> {
         self.reset_budget();
-        let name = if name.starts_with("remacs.") {
+        let name = if name.starts_with("vimacs.") {
             name.to_owned()
         } else {
-            format!("remacs.{name}")
+            format!("vimacs.{name}")
         };
         self.lua.globals().get::<Function>("require")?.call(name)
     }
@@ -528,16 +528,16 @@ fn managed_plugin_root(root: &Path) -> mlua::Result<PathBuf> {
 }
 
 fn default_config_dir() -> PathBuf {
-    if let Some(path) = std::env::var_os("REMACS_CONFIG_DIR") {
+    if let Some(path) = std::env::var_os("VIMACS_CONFIG_DIR") {
         return PathBuf::from(path);
     }
     if let Some(path) = std::env::var_os("XDG_CONFIG_HOME") {
-        return PathBuf::from(path).join("remacs");
+        return PathBuf::from(path).join("vimacs");
     }
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join(".config/remacs")
+        .join(".config/vimacs")
 }
 
 #[cfg(test)]
@@ -551,7 +551,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "remacs-lua-runtime-{}-{}",
+                "vimacs-lua-runtime-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
@@ -609,19 +609,19 @@ mod tests {
             &root,
             "plugin.lua",
             r#"
-                assert(remacs.api_version == 1)
-                assert(remacs.keymap.list()['normal:j'] == 'remacs.defaults')
+                assert(vimacs.api_version == 1)
+                assert(vimacs.keymap.list()['normal:j'] == 'vimacs.defaults')
                 local values = {
                     require('managed_lua_file'), require('managed_lua_package'),
                     require('managed_root_file'), (require('managed_root_package'))
                 }
-                remacs.state.managed_values = table.concat(values, ', ')
-                remacs.commands.add('managed-demo', function()
-                    remacs.message(remacs.state.managed_values)
+                vimacs.state.managed_values = table.concat(values, ', ')
+                vimacs.commands.add('managed-demo', function()
+                    vimacs.message(vimacs.state.managed_values)
                 end)
-                remacs.keymap.set('normal', 'f22', 'managed-demo')
-                remacs.hooks.add('managed-event', 'deferred', function()
-                    remacs.message(require('managed_deferred'))
+                vimacs.keymap.set('normal', 'f22', 'managed-demo')
+                vimacs.hooks.add('managed-event', 'deferred', function()
+                    vimacs.message(require('managed_deferred'))
                 end)
             "#,
         );
@@ -633,7 +633,7 @@ mod tests {
         assert_eq!(runtime.generation(), generation + 1);
         runtime
             .clone()
-            .eval("assert(remacs.state.managed_values == 'lua file, lua package, root file, root package')")
+            .eval("assert(vimacs.state.managed_values == 'lua file, lua package, root file, root package')")
             .unwrap();
         assert!(runtime.dispatch_key("normal", "f22").unwrap());
         assert_eq!(
@@ -728,15 +728,15 @@ mod tests {
         plugin_file(
             &root,
             "lua/managed_failed_helper.lua",
-            "remacs.commands.add('managed-helper-leak', function() end); remacs.keymap.set('normal', 'f23', 'managed-helper-leak'); remacs.hooks.add('managed-failure', 'helper', function() remacs.message('leaked hook') end); return {}",
+            "vimacs.commands.add('managed-helper-leak', function() end); vimacs.keymap.set('normal', 'f23', 'managed-helper-leak'); vimacs.hooks.add('managed-failure', 'helper', function() vimacs.message('leaked hook') end); return {}",
         );
         plugin_file(
             &root,
             "plugin.lua",
-            "remacs.commands.add('managed-shared', function() remacs.message('broken') end); remacs.commands.add('managed-entry-leak', function() end); remacs.keymap.set('normal', 'f22', 'managed-entry-leak'); require('managed_failed_helper'); remacs.message('discard'); error('entry failed')",
+            "vimacs.commands.add('managed-shared', function() vimacs.message('broken') end); vimacs.commands.add('managed-entry-leak', function() end); vimacs.keymap.set('normal', 'f22', 'managed-entry-leak'); require('managed_failed_helper'); vimacs.message('discard'); error('entry failed')",
         );
         let runtime = dir.runtime();
-        runtime.eval("remacs.commands.add('managed-shared', function() remacs.message('original') end); remacs.keymap.set('normal', 'f22', 'managed-shared')").unwrap();
+        runtime.eval("vimacs.commands.add('managed-shared', function() vimacs.message('original') end); vimacs.keymap.set('normal', 'f22', 'managed-shared')").unwrap();
         let previous = package_path(&runtime);
         let generation = runtime.generation();
         let error = runtime
@@ -776,12 +776,12 @@ mod tests {
         plugin_file(
             &root,
             "plugin.lua",
-            "remacs.commands.add('managed-choice', function() remacs.message('plugin') end); remacs.keymap.set('normal', 'j', 'managed-choice'); remacs.hooks.add('managed-choice', 'shared', function() remacs.message('plugin') end)",
+            "vimacs.commands.add('managed-choice', function() vimacs.message('plugin') end); vimacs.keymap.set('normal', 'j', 'managed-choice'); vimacs.hooks.add('managed-choice', 'shared', function() vimacs.message('plugin') end)",
         );
         plugin_file(
             &dir.0,
             "init.lua",
-            "remacs.commands.add('managed-choice', function() remacs.message('user') end); remacs.keymap.set('normal', 'j', 'managed-choice'); remacs.hooks.add('managed-choice', 'shared', function() remacs.message('user') end)",
+            "vimacs.commands.add('managed-choice', function() vimacs.message('user') end); vimacs.keymap.set('normal', 'j', 'managed-choice'); vimacs.hooks.add('managed-choice', 'shared', function() vimacs.message('user') end)",
         );
         let runtime = dir.runtime();
         runtime
@@ -819,7 +819,7 @@ mod tests {
     fn managed_entries_require_relative_files_without_parent_components() {
         let dir = TestDir::new();
         let root = dir.0.join("snapshot");
-        plugin_file(&root, "plugin.lua", "remacs.message('loaded')");
+        plugin_file(&root, "plugin.lua", "vimacs.message('loaded')");
         fs::create_dir(root.join("nested")).unwrap();
         let runtime = dir.runtime();
         let previous = package_path(&runtime);
@@ -849,7 +849,7 @@ mod tests {
             .contains("relative"));
         for name in ["snapshot;ambiguous", "snapshot?ambiguous"] {
             let ambiguous = dir.0.join(name);
-            plugin_file(&ambiguous, "plugin.lua", "remacs.message('loaded')");
+            plugin_file(&ambiguous, "plugin.lua", "vimacs.message('loaded')");
             assert!(runtime.register_managed_plugin_path(&ambiguous).is_err());
         }
         assert_eq!(package_path(&runtime), previous);
@@ -863,8 +863,8 @@ mod tests {
 
         let dir = TestDir::new();
         let root = dir.0.join("snapshot");
-        plugin_file(&root, "plugin.lua", "remacs.message('inside')");
-        plugin_file(&dir.0, "outside/plugin.lua", "remacs.message('outside')");
+        plugin_file(&root, "plugin.lua", "vimacs.message('inside')");
+        plugin_file(&dir.0, "outside/plugin.lua", "vimacs.message('outside')");
         symlink(dir.0.join("outside/plugin.lua"), root.join("escape.lua")).unwrap();
         symlink(dir.0.join("outside"), root.join("escape-dir")).unwrap();
         symlink(root.join("plugin.lua"), root.join("inside.lua")).unwrap();
@@ -903,7 +903,7 @@ mod tests {
             eprintln!("Skipping non-UTF-8 path fixture unsupported by this filesystem: {error}");
             return;
         }
-        fs::write(root.join("plugin.lua"), "remacs.message('loaded')").unwrap();
+        fs::write(root.join("plugin.lua"), "vimacs.message('loaded')").unwrap();
         let runtime = dir.runtime();
         let previous = package_path(&runtime);
         let error = runtime
@@ -921,10 +921,10 @@ mod tests {
         let runtime = dir.runtime();
         let clone = runtime.clone();
         runtime
-            .eval("counter = 41; require('remacs.mason').marker = 'shared'")
+            .eval("counter = 41; require('vimacs.mason').marker = 'shared'")
             .unwrap();
         clone
-            .eval("counter = counter + 1; assert(require('remacs.mason').marker == 'shared')")
+            .eval("counter = counter + 1; assert(require('vimacs.mason').marker == 'shared')")
             .unwrap();
         assert_eq!(runtime.lua().globals().get::<i64>("counter").unwrap(), 42);
         assert_eq!(
@@ -983,11 +983,11 @@ mod tests {
         let rt = dir.runtime();
         rt.eval(
             r#"
-          remacs.keymap.set("normal", "<leader> z", "save_all")
-          remacs.keymap.set("normal", "space f s", "undo")
-          remacs.keymap.set_leader(",")
-          remacs.keymap.set("normal", ", f s", "redo")
-          remacs.keymap.del("normal", "<leader> b d")
+          vimacs.keymap.set("normal", "<leader> z", "save_all")
+          vimacs.keymap.set("normal", "space f s", "undo")
+          vimacs.keymap.set_leader(",")
+          vimacs.keymap.set("normal", ", f s", "redo")
+          vimacs.keymap.del("normal", "<leader> b d")
         "#,
         )
         .unwrap();
@@ -996,13 +996,13 @@ mod tests {
         }
         rt.eval(
             r#"
-          local mappings = remacs.keymap.list()
-          assert(mappings["normal:, f t"] == "remacs.tree")
-          assert(mappings["normal:, l m"] == "remacs.mason")
-          assert(mappings["normal:, g"] == "remacs.toggleterm")
+          local mappings = vimacs.keymap.list()
+          assert(mappings["normal:, f t"] == "vimacs.tree")
+          assert(mappings["normal:, l m"] == "vimacs.mason")
+          assert(mappings["normal:, g"] == "vimacs.toggleterm")
           assert(mappings["normal:, b d"] == nil)
           assert(not mappings["normal:space g"])
-          assert(require("remacs.toggleterm").binding(", t") == "shell")
+          assert(require("vimacs.toggleterm").binding(", t") == "shell")
         "#,
         )
         .unwrap();
@@ -1021,7 +1021,7 @@ mod tests {
         }
         rt.dispatch_key("normal", ",").unwrap();
         assert!(rt.key_pending());
-        rt.eval("remacs.keymap.set_leader('F6')").unwrap();
+        rt.eval("vimacs.keymap.set_leader('F6')").unwrap();
         assert!(!rt.key_pending());
         // The literal override stays on comma. Only the template follows F6.
         assert!(!rt.has_key("normal", ", z").unwrap());
@@ -1038,7 +1038,7 @@ mod tests {
         let config = dir.0.join("init.lua");
         fs::write(
             &config,
-            "remacs.keymap.set_leader(';') remacs.keymap.set_winmod('ctrl-alt')",
+            "vimacs.keymap.set_leader(';') vimacs.keymap.set_winmod('ctrl-alt')",
         )
         .unwrap();
         rt.load_config().unwrap();
@@ -1053,7 +1053,7 @@ mod tests {
         }
         fs::write(
             &config,
-            "remacs.keymap.set_leader(',') remacs.keymap.set_winmod('off') error('broken')",
+            "vimacs.keymap.set_leader(',') vimacs.keymap.set_winmod('off') error('broken')",
         )
         .unwrap();
         assert!(rt.load_config().is_err());
@@ -1070,7 +1070,7 @@ mod tests {
     fn custom_keymaps_override_modes_and_cancel_prefixes() {
         let dir = TestDir::new();
         let runtime = dir.runtime();
-        runtime.eval("remacs.keymap.set('global', 'space z', function() remacs.message('global') end); remacs.keymap.set('normal', 'space z', function() remacs.message('normal') end)").unwrap();
+        runtime.eval("vimacs.keymap.set('global', 'space z', function() vimacs.message('global') end); vimacs.keymap.set('normal', 'space z', function() vimacs.message('normal') end)").unwrap();
         assert!(runtime.has_key("normal", "space").unwrap());
         assert!(!runtime.has_key("insert", "a").unwrap());
         assert!(runtime.dispatch_key("normal", "space").unwrap());
@@ -1113,7 +1113,7 @@ mod tests {
             assert!(!runtime.key_pending());
             assert_eq!(action_name(&runtime), expected);
         }
-        runtime.eval("remacs.keymap.del('global', 'ctrl-n'); remacs.keymap.set('normal', 'space ctrl-n', function() remacs.message('custom sequence') end)").unwrap();
+        runtime.eval("vimacs.keymap.del('global', 'ctrl-n'); vimacs.keymap.set('normal', 'space ctrl-n', function() vimacs.message('custom sequence') end)").unwrap();
         runtime.dispatch_key("normal", "space").unwrap();
         runtime.dispatch_key("normal", "ctrl-n").unwrap();
         assert_eq!(
@@ -1129,11 +1129,11 @@ mod tests {
     fn failed_callbacks_discard_actions_and_hooks_continue_in_stable_order() {
         let dir = TestDir::new();
         let runtime = dir.runtime();
-        runtime.eval("remacs.commands.add('broken', function() remacs.message('discard'); error('failure') end); remacs.hooks.add('test', 'a', function() remacs.message('discard'); error('failure') end); remacs.hooks.add('test', 'b', function() remacs.message('kept') end)").unwrap();
+        runtime.eval("vimacs.commands.add('broken', function() vimacs.message('discard'); error('failure') end); vimacs.hooks.add('test', 'a', function() vimacs.message('discard'); error('failure') end); vimacs.hooks.add('test', 'b', function() vimacs.message('kept') end)").unwrap();
         assert!(runtime.execute("broken", "").is_err());
         assert!(runtime.take_actions().unwrap().is_empty());
         assert!(runtime
-            .eval("remacs.message('discard'); error('failure')")
+            .eval("vimacs.message('discard'); error('failure')")
             .is_err());
         assert!(runtime.take_actions().unwrap().is_empty());
         assert!(runtime
@@ -1149,10 +1149,10 @@ mod tests {
         let dir = TestDir::new();
         let path = dir.0.join("plugin.lua");
         let runtime = dir.runtime();
-        fs::write(&path, "remacs.commands.add('test', function() remacs.message('old') end); remacs.keymap.set('normal', 'space z', 'test'); remacs.hooks.add('saved', 'test', function() remacs.message('hook') end)").unwrap();
+        fs::write(&path, "vimacs.commands.add('test', function() vimacs.message('old') end); vimacs.keymap.set('normal', 'space z', 'test'); vimacs.hooks.add('saved', 'test', function() vimacs.message('hook') end)").unwrap();
         runtime.load_file(&path).unwrap();
         let generation = runtime.generation();
-        fs::write(&path, "remacs.commands.add('test', function() remacs.message('broken') end); remacs.commands.add('leaked', function() end); remacs.message('discard'); error('reload failed')").unwrap();
+        fs::write(&path, "vimacs.commands.add('test', function() vimacs.message('broken') end); vimacs.commands.add('leaked', function() end); vimacs.message('discard'); error('reload failed')").unwrap();
         assert!(runtime.load_file(&path).is_err());
         assert_eq!(runtime.generation(), generation);
         assert!(runtime.take_actions().unwrap().is_empty());
@@ -1166,7 +1166,7 @@ mod tests {
         );
         fs::write(
             &path,
-            "remacs.commands.add('new_test', function() remacs.message('new') end)",
+            "vimacs.commands.add('new_test', function() vimacs.message('new') end)",
         )
         .unwrap();
         runtime.load_file(&path).unwrap();
@@ -1192,7 +1192,7 @@ mod tests {
         let runtime = dir.runtime();
         fs::write(
             &path,
-            "remacs.keymap.set('normal', 'j', function() remacs.message('custom') end)",
+            "vimacs.keymap.set('normal', 'j', function() vimacs.message('custom') end)",
         )
         .unwrap();
         runtime.load_config().unwrap();
@@ -1217,7 +1217,7 @@ mod tests {
         let runtime = dir.runtime();
         fs::write(
             &path,
-            "remacs.keymap.del('normal', 'j'); remacs.commands.remove('save')",
+            "vimacs.keymap.del('normal', 'j'); vimacs.commands.remove('save')",
         )
         .unwrap();
         runtime.load_config().unwrap();
@@ -1237,10 +1237,10 @@ mod tests {
         fs::create_dir_all(dir.0.join("lua")).unwrap();
         fs::write(
             dir.0.join("lua/custom.lua"),
-            "remacs.keymap.set('normal', 'u', function() remacs.message('plugin') end); return {}",
+            "vimacs.keymap.set('normal', 'u', function() vimacs.message('plugin') end); return {}",
         )
         .unwrap();
-        fs::write(dir.0.join("init.lua"), "remacs.commands.add('init-command', function() end); require('custom'); remacs.keymap.set('normal', 'u', function() remacs.message('init') end)").unwrap();
+        fs::write(dir.0.join("init.lua"), "vimacs.commands.add('init-command', function() end); require('custom'); vimacs.keymap.set('normal', 'u', function() vimacs.message('init') end)").unwrap();
         let runtime = dir.runtime();
         runtime.load_config().unwrap();
         runtime.dispatch_key("normal", "u").unwrap();
@@ -1259,7 +1259,7 @@ mod tests {
             "init"
         );
         runtime
-            .eval("remacs.keymap.set('normal', 'u', function() remacs.message('interactive') end)")
+            .eval("vimacs.keymap.set('normal', 'u', function() vimacs.message('interactive') end)")
             .unwrap();
         runtime.dispatch_key("normal", "u").unwrap();
         assert_eq!(
@@ -1275,14 +1275,14 @@ mod tests {
         let dir = TestDir::new();
         fs::create_dir_all(dir.0.join("lua")).unwrap();
         let path = dir.0.join("lua/custom.lua");
-        fs::write(&path, "remacs.commands.add('old_custom', function() remacs.commands.add('dynamic_custom', function() end) end); return {} ").unwrap();
+        fs::write(&path, "vimacs.commands.add('old_custom', function() vimacs.commands.add('dynamic_custom', function() end) end); return {} ").unwrap();
         let runtime = dir.runtime();
-        runtime.eval("remacs.plugins.load('custom')").unwrap();
+        runtime.eval("vimacs.plugins.load('custom')").unwrap();
         runtime.execute("old_custom", "").unwrap();
         assert!(runtime.execute("dynamic_custom", "").unwrap());
         fs::write(
             &path,
-            "remacs.commands.add('new_custom', function() end); return {}",
+            "vimacs.commands.add('new_custom', function() end); return {}",
         )
         .unwrap();
         runtime.reload("custom").unwrap();
@@ -1296,7 +1296,7 @@ mod tests {
         let dir = TestDir::new();
         fs::create_dir_all(dir.0.join("lua")).unwrap();
         let path = dir.0.join("lua/custom.lua");
-        fs::write(&path, "return { fail = function() remacs.message('discard'); error('failed module callback') end, register = function() remacs.commands.add('module_dynamic', function() end) end }").unwrap();
+        fs::write(&path, "return { fail = function() vimacs.message('discard'); error('failed module callback') end, register = function() vimacs.commands.add('module_dynamic', function() end) end }").unwrap();
         let runtime = dir.runtime();
         runtime.eval("require('custom')").unwrap();
         let module: Table = runtime
@@ -1327,7 +1327,7 @@ mod tests {
     fn loading_cached_module_does_not_remove_its_registrations() {
         let dir = TestDir::new();
         let runtime = dir.runtime();
-        runtime.eval("remacs.plugins.load('tree')").unwrap();
+        runtime.eval("vimacs.plugins.load('tree')").unwrap();
         assert!(runtime.execute("tree", "").unwrap());
         assert_eq!(action_name(&runtime), "tree_toggle");
     }
@@ -1380,10 +1380,10 @@ mod tests {
             .unwrap();
         runtime.set_context(context).unwrap();
         runtime
-            .eval("assert(remacs.buffer.current() == 11)")
+            .eval("assert(vimacs.buffer.current() == 11)")
             .unwrap();
         assert_eq!(reads.get(), 0);
-        runtime.eval("local lines = remacs.buffer.get_lines(nil, 2, 2); assert(#lines == 1 and lines[1] == 'café'); remacs.buffer.set_lines(nil, {'changed'}); remacs.buffer.set_cursor(nil, 1, 2)").unwrap();
+        runtime.eval("local lines = vimacs.buffer.get_lines(nil, 2, 2); assert(#lines == 1 and lines[1] == 'café'); vimacs.buffer.set_lines(nil, {'changed'}); vimacs.buffer.set_cursor(nil, 1, 2)").unwrap();
         assert_eq!(reads.get(), 1);
         let actions = runtime.take_actions().unwrap();
         assert_eq!(actions.len(), 2);
@@ -1398,7 +1398,7 @@ mod tests {
         let runtime = dir.runtime();
         let error = runtime.eval("while true do end").unwrap_err().to_string();
         assert!(error.contains("execution budget"), "{error}");
-        runtime.eval("remacs.message('recovered')").unwrap();
+        runtime.eval("vimacs.message('recovered')").unwrap();
         assert_eq!(
             runtime.take_actions().unwrap()[0]
                 .get::<String>("text")

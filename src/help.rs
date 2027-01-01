@@ -485,7 +485,7 @@ mod tests {
     #[test]
     #[ignore = "requires lua-language-server on PATH"]
     fn actual_lua_ls_resolves_require_then_shows_signature_and_hover() {
-        let root = env::temp_dir().join(format!("remacs-lua-docs-{}", std::process::id()));
+        let root = env::temp_dir().join(format!("vimacs-lua-docs-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("sample.lua");
         std::fs::write(&path, "requ").unwrap();

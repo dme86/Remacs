@@ -1,8 +1,8 @@
-# Extending Remacs with Lua
+# Extending Vimacs with Lua
 
-Remacs runs one persistent Lua 5.4 interpreter per editor session. The bundled
+Vimacs runs one persistent Lua 5.4 interpreter per editor session. The bundled
 tree, terminal, LSP and Mason modules, your configuration and your plugins all
-share that interpreter and the public `remacs` API. Loading a plugin does not
+share that interpreter and the public `vimacs` API. Loading a plugin does not
 create another interpreter. Lua code can add commands, change keymaps, inspect
 and edit buffers, and react to editor events without recompiling Rust.
 
@@ -14,20 +14,20 @@ plugins. See
 
 The configuration directory is the first applicable location:
 
-1. `$REMACS_CONFIG_DIR`, if set.
-2. `$XDG_CONFIG_HOME/remacs`, if set.
-3. `~/.config/remacs` (on both Linux and macOS).
+1. `$VIMACS_CONFIG_DIR`, if set.
+2. `$XDG_CONFIG_HOME/vimacs`, if set.
+3. `~/.config/vimacs` (on both Linux and macOS).
 
-Remacs loads `init.lua` from that directory. Its `lua/?.lua` and
+Vimacs loads `init.lua` from that directory. Its `lua/?.lua` and
 `lua/?/init.lua` paths are added to Lua's module search path, so reusable modules
-can live beside your configuration. `remacs.config_dir` contains the resolved
-directory, `remacs.root` the editor's initial working directory, and
-`remacs.api_version` is currently `1`.
+can live beside your configuration. `vimacs.config_dir` contains the resolved
+directory, `vimacs.root` the editor's initial working directory, and
+`vimacs.api_version` is currently `1`.
 
 For example:
 
 ```text
-~/.config/remacs/
+~/.config/vimacs/
   init.lua
   lua/my_helpers.lua
   plugins/mason.lua
@@ -36,17 +36,17 @@ For example:
 
 Bundled module source is searched in this order: the configuration directory's
 `plugins/` folder; each directory in the platform-separated
-`REMACS_RUNTIME_PATH`; the development checkout's `plugins/` folder; embedded
+`VIMACS_RUNTIME_PATH`; the development checkout's `plugins/` folder; embedded
 installation defaults. The development fallback for `defaults.lua` is the
 checkout's `lua/` folder. Each override directory contains files directly, such as
 `tree.lua`. To customize Mason after installation, copy the repository's
-`plugins/mason.lua` to `~/.config/remacs/plugins/mason.lua`, edit it, then run
+`plugins/mason.lua` to `~/.config/vimacs/plugins/mason.lua`, edit it, then run
 `:reload mason`. The same override rules apply to `defaults.lua`.
 
 The command minibuffer supports:
 
 ```text
-:lua remacs.message("Hello from Lua")
+:lua vimacs.message("Hello from Lua")
 :luafile /absolute/path/to/plugin.lua
 :reload /absolute/path/to/plugin.lua
 :reload tree
@@ -68,7 +68,7 @@ syntax parsing and incremental terminal rendering.
 
 ## Managed Git plugins
 
-The **`:plugins`** manager installs external Remacs plugins from Git repositories.
+The **`:plugins`** manager installs external Vimacs plugins from Git repositories.
 It uses the same Lua interpreter and public API as local modules. Installed
 entries load in stable alphabetical order after bundled plugins/defaults and
 before `init.lua`. User configuration therefore keeps the final say over
@@ -85,7 +85,7 @@ are branch `main` and entry `plugin.lua` relative to the repository root. For
 example, **replace this placeholder URL** before running:
 
 ```text
-:plugins add notes https://example.com/you/remacs-notes.git main plugin.lua
+:plugins add notes https://example.com/you/vimacs-notes.git main plugin.lua
 ```
 
 `add` explicitly queues installation. `:plugins install NAME` installs an
@@ -101,11 +101,11 @@ Ctrl+U to update the selected plugin, Ctrl+R to check, Ctrl+S to install missing
 plugins, Ctrl+L to clear the filter and Esc to close.
 
 Installation metadata and immutable Git commit snapshots live under the
-absolute `REMACS_PLUGIN_HOME` override, or otherwise:
+absolute `VIMACS_PLUGIN_HOME` override, or otherwise:
 
-- macOS: `~/Library/Application Support/Remacs/plugins`.
-- Linux: `$XDG_DATA_HOME/remacs/plugins`, falling back to
-  `~/.local/share/remacs/plugins`.
+- macOS: `~/Library/Application Support/Vimacs/plugins`.
+- Linux: `$XDG_DATA_HOME/vimacs/plugins`, falling back to
+  `~/.local/share/vimacs/plugins`.
 
 Install/update selects code for the **next editor startup**; the current Lua
 session keeps running its loaded version. `:plugins remove NAME` removes the
@@ -117,13 +117,13 @@ The manager is also accessible from Lua:
 
 | API | Effect |
 | --- | --- |
-| `remacs.plugins.add({ name = NAME, repo = REPO, branch = "main", entry = "plugin.lua" })` | Register and queue installation; `branch` and `entry` are optional. |
-| `remacs.plugins.install(name)` | Queue installation of a registered plugin. |
-| `remacs.plugins.update(name)` | Queue an update of one installed plugin. |
-| `remacs.plugins.update()` | Queue updates for all installed plugins. |
-| `remacs.plugins.check()` | Queue remote hash checks. |
-| `remacs.plugins.remove(name)` | Remove a registration; the running plugin remains until restart. |
-| `remacs.plugins.list()` | Read registered plugin metadata from the editor snapshot. |
+| `vimacs.plugins.add({ name = NAME, repo = REPO, branch = "main", entry = "plugin.lua" })` | Register and queue installation; `branch` and `entry` are optional. |
+| `vimacs.plugins.install(name)` | Queue installation of a registered plugin. |
+| `vimacs.plugins.update(name)` | Queue an update of one installed plugin. |
+| `vimacs.plugins.update()` | Queue updates for all installed plugins. |
+| `vimacs.plugins.check()` | Queue remote hash checks. |
+| `vimacs.plugins.remove(name)` | Remove a registration; the running plugin remains until restart. |
+| `vimacs.plugins.list()` | Read registered plugin metadata from the editor snapshot. |
 
 Each list entry contains `name` and `status`, plus `startup_sha` for the
 snapshot selected at this startup and `load_error` if its entry failed.
@@ -149,40 +149,40 @@ And the root `plugin.lua`:
 
 ```lua
 local greeting = require("notes.greeting")
-remacs.commands.add("notes-hello", function(args)
-  remacs.message(greeting(args ~= "" and args or "Remacs"))
+vimacs.commands.add("notes-hello", function(args)
+  vimacs.message(greeting(args ~= "" and args or "Vimacs"))
 end)
 ```
 
 All installed snapshots' `lua/?.lua` and `lua/?/init.lua` paths are registered
 before the first entry runs. Configuration-directory Lua paths take priority.
 Namespace helpers by plugin, as above: every plugin shares `package.loaded`, so
-generic module names such as `util` can collide. Plugins must target Remacs'
+generic module names such as `util` can collide. Plugins must target Vimacs'
 API; arbitrary Neovim plugins are not compatible merely because they use Lua.
 This first manager does not resolve dependencies or run build hooks.
 
 ## Commands and keys
 
 ```lua
-remacs.commands.add("greet", function(args, context)
-  remacs.message("Hello " .. (args ~= "" and args or "editor"))
+vimacs.commands.add("greet", function(args, context)
+  vimacs.message("Hello " .. (args ~= "" and args or "editor"))
 end)
 
-remacs.keymap.set("normal", "<leader> h", "greet")
-remacs.keymap.set("normal", "<leader> H", function(context)
-  remacs.commands.run("greet", "from a keybinding")
+vimacs.keymap.set("normal", "<leader> h", "greet")
+vimacs.keymap.set("normal", "<leader> H", function(context)
+  vimacs.commands.run("greet", "from a keybinding")
 end)
 
-remacs.keymap.del("normal", "<leader> h")
-remacs.commands.remove("greet")
+vimacs.keymap.del("normal", "<leader> h")
+vimacs.commands.remove("greet")
 ```
 
 Command callbacks receive the argument string and a context table. Key callbacks
 receive the context directly; a string keymap value names a command. Command
 and keymap registrations replace that file's earlier registration of the same
 name or key. Later-loaded user files can override bundled registrations.
-`remacs.commands.list()` lists registered commands.
-`remacs.keymap.list()` returns a table of mode/sequence keys and their owners.
+`vimacs.commands.list()` lists registered commands.
+`vimacs.keymap.list()` returns a table of mode/sequence keys and their owners.
 
 Modes are `normal`, `insert`, `visual` and `global`. A mode's own binding takes
 precedence over its global binding. Separate sequence keys with spaces:
@@ -203,17 +203,17 @@ and Visual mode to toggle linewise selection from either mode.
 #### Configurable prefixes
 
 ```lua
-remacs.keymap.set_leader(";")
-remacs.keymap.set_winmod("alt")
-remacs.keymap.set("normal", "<leader> r", "redo")
-remacs.keymap.set("normal", "<winmod>-x", "window_next")
+vimacs.keymap.set_leader(";")
+vimacs.keymap.set_winmod("alt")
+vimacs.keymap.set("normal", "<leader> r", "redo")
+vimacs.keymap.set("normal", "<winmod>-x", "window_next")
 ```
 
-`remacs.keymap.leader()` returns the current token (default `space`).
+`vimacs.keymap.leader()` returns the current token (default `space`).
 `set_leader` accepts a single available key such as `,`, `;`, `f6` or `ctrl-z`.
 Use `space`, `SPC` or a literal space for the space bar. Normal-mode counts,
 marks, cancellation, Tab and existing single-key actions are reserved.
-`remacs.keymap.winmod()` returns `alt` by default. `set_winmod` accepts `alt`
+`vimacs.keymap.winmod()` returns `alt` by default. `set_winmod` accepts `alt`
 (alias `option`), `ctrl-alt` or `off`. These settings participate in config
 reload and rollback. `:leader` and `:winmod` show or change the values in the
 current session.
@@ -223,8 +223,8 @@ a modified shortcut. The templates follow configuration changes even when
 registered before `init.lua`. Literal bindings such as `space r` always use
 the specified physical key. When bindings resolve to the same sequence in a
 mode, the higher-priority registration wins, including deletions.
-`remacs.keymap.list()` shows the resolved sequences. Use the template with
-`remacs.keymap.del` to remove a shortcut across changes of leader or modifier.
+`vimacs.keymap.list()` shows the resolved sequences. Use the template with
+`vimacs.keymap.del` to remove a shortcut across changes of leader or modifier.
 
 For example, to use Alt+arrows for splits in Normal mode as well, add the
 following. This replaces the horizontal jump shortcuts. Alt+Up/Down still
@@ -232,7 +232,7 @@ scroll visible documentation first.
 
 ```lua
 for _, direction in ipairs({ "left", "down", "up", "right" }) do
-  remacs.keymap.set("normal", "<winmod>-" .. direction, "window_" .. direction)
+  vimacs.keymap.set("normal", "<winmod>-" .. direction, "window_" .. direction)
 end
 ```
 
@@ -255,29 +255,29 @@ same API. It registers named commands such as `save`, `save_all`, `buffer_next`,
 command aliases (`w`, `q`, `bn`, `bd`, and so on). You can invoke these commands
 from your own Lua instead of reproducing native behavior.
 
-Run `remacs.commands.run("help")` for context-sensitive actions. The menu uses
-`remacs.keymap.shortcuts("normal")` to show a compact active binding for each
+Run `vimacs.commands.run("help")` for context-sensitive actions. The menu uses
+`vimacs.keymap.shortcuts("normal")` to show a compact active binding for each
 named command, including resolved leader templates. Callback-only shortcuts
 have no command name. The bundled LSP commands include `lsp-references`,
 `lsp-implementation`, `lsp-peek`, `lsp-rename` and `lsp-actions`. Rename and
 code actions require explicit confirmation in the editor.
 
 ```lua
-remacs.commands.run("bufferline", "on")  -- also accepts "off" or "toggle"
-remacs.keymap.set("normal", "<leader> h", "help")
-remacs.keymap.set("normal", "g p", "lsp-peek")
+vimacs.commands.run("bufferline", "on")  -- also accepts "off" or "toggle"
+vimacs.keymap.set("normal", "<leader> h", "help")
+vimacs.keymap.set("normal", "g p", "lsp-peek")
 ```
 
 The `signature` command requests help for the current call. It is bound to
 `ctrl-k` in Insert mode. For example, add another binding with
-`remacs.keymap.set("insert", "alt-s", "signature")`. The arguments `off` and
+`vimacs.keymap.set("insert", "alt-s", "signature")`. The arguments `off` and
 `on` control automatic signature requests for this session.
 
 The `diagnostics` command opens a filtered list for the current buffer.
 `diagnostic_next`, `diagnostic_previous` and `diagnostic_line` navigate or
 display messages from the most recent matching server report.
 
-`remacs.core(name, arguments)` queues a native primitive. It is the low-level
+`vimacs.core(name, arguments)` queues a native primitive. It is the low-level
 bridge used by default commands and bundled plugins. Prefer named commands and
 the buffer API in user plugins; the core primitive names describe host
 implementation operations rather than a second command namespace.
@@ -285,17 +285,17 @@ implementation operations rather than a second command namespace.
 ## Buffers
 
 ```lua
-local id = remacs.buffer.current()
-local all = remacs.buffer.list()
-local metadata = remacs.buffer.get(id)
-local lines = remacs.buffer.get_lines(id)
+local id = vimacs.buffer.current()
+local all = vimacs.buffer.list()
+local metadata = vimacs.buffer.get(id)
+local lines = vimacs.buffer.get_lines(id)
 
-remacs.buffer.set_lines(id, { "first line", "second line" })
-remacs.buffer.set_cursor(id, 2, 1)
-remacs.buffer.insert(id, "Hello ")
-remacs.buffer.open("notes.txt")
-remacs.buffer.switch(id)
-remacs.buffer.close(id, false) -- protect unsaved edits
+vimacs.buffer.set_lines(id, { "first line", "second line" })
+vimacs.buffer.set_cursor(id, 2, 1)
+vimacs.buffer.insert(id, "Hello ")
+vimacs.buffer.open("notes.txt")
+vimacs.buffer.switch(id)
+vimacs.buffer.close(id, false) -- protect unsaved edits
 ```
 
 Buffer IDs are stable, opaque session identifiers. Closing a buffer does not
@@ -325,19 +325,19 @@ modified state and undo history belong to the buffer, so two windows can show
 the same document without copying it.
 
 ```lua
-local current = remacs.window.current()
-local windows = remacs.window.list()
+local current = vimacs.window.current()
+local windows = vimacs.window.list()
 
-remacs.window.split()                  -- same buffer, focus new right-hand view
-remacs.window.hsplit()                 -- focus a new view below this one
-remacs.window.hsplit("notes.txt")      -- open a file in the lower view
-remacs.window.split("notes.txt")       -- open a file in the new view
-remacs.window.focus(current)           -- focus a stable window ID
-remacs.window.close(current)           -- close one view, retain its buffer
-remacs.window.only()                   -- keep only the focused view
-remacs.window.resize(5)                -- grow focused view by five columns
-remacs.window.resize(-5)               -- shrink focused view by five columns
-remacs.window.equalize()               -- balance both dimensions
+vimacs.window.split()                  -- same buffer, focus new right-hand view
+vimacs.window.hsplit()                 -- focus a new view below this one
+vimacs.window.hsplit("notes.txt")      -- open a file in the lower view
+vimacs.window.split("notes.txt")       -- open a file in the new view
+vimacs.window.focus(current)           -- focus a stable window ID
+vimacs.window.close(current)           -- close one view, retain its buffer
+vimacs.window.only()                   -- keep only the focused view
+vimacs.window.resize(5)                -- grow focused view by five columns
+vimacs.window.resize(-5)               -- shrink focused view by five columns
+vimacs.window.equalize()               -- balance both dimensions
 ```
 
 These operations use the same deferred action queue as buffer writes. Reading
@@ -368,11 +368,11 @@ window prefixes also work while the file tree has focus.
 ## Hooks and editor events
 
 ```lua
-remacs.hooks.add("buffer_saved", "my-plugin.saved", function(event)
-  remacs.message("Saved " .. tostring(event.path))
+vimacs.hooks.add("buffer_saved", "my-plugin.saved", function(event)
+  vimacs.message("Saved " .. tostring(event.path))
 end)
 
-remacs.hooks.remove("buffer_saved", "my-plugin.saved")
+vimacs.hooks.remove("buffer_saved", "my-plugin.saved")
 ```
 
 A hook has an event name, a stable ID and a callback receiving an event table.
@@ -394,37 +394,37 @@ IDs so your hooks remain easy to identify. Available editor events are:
 | `resize` | Terminal dimensions change; includes `width` and `height`. |
 
 Plugins can also emit their own events with
-`remacs.emit("my-plugin.event", { value = 42 })`. Hook failures are reported in
+`vimacs.emit("my-plugin.event", { value = 42 })`. Hook failures are reported in
 the editor instead of terminating the process.
 
 ## Modules, reload and persistent state
 
-Use `require("remacs.tree")`, `require("remacs.toggleterm")`,
-`require("remacs.lsp")` and `require("remacs.mason")` to access the current
+Use `require("vimacs.tree")`, `require("vimacs.toggleterm")`,
+`require("vimacs.lsp")` and `require("vimacs.mason")` to access the current
 bundled modules. They are normal Lua modules in the shared package cache.
 Mason's catalog is shared with the LSP plugin, so changes do not need to be
 copied between independent configurations.
 
 The plugins register `tree`, `terminal` (also `shell`), `lazygit`,
 `lsp-definition`, `lsp-hover` and `mason` commands through the public API.
-`remacs.plugins.load(name_or_path)` and
-`remacs.plugins.reload(name_or_path)` expose the loader to Lua;
-`remacs.config.reload()` reloads `init.lua`. For a custom reusable module, put
+`vimacs.plugins.load(name_or_path)` and
+`vimacs.plugins.reload(name_or_path)` expose the loader to Lua;
+`vimacs.config.reload()` reloads `init.lua`. For a custom reusable module, put
 `my_plugin.lua` under the configuration's `lua/` directory and load it with
-`require("my_plugin")` or `remacs.plugins.load("my_plugin")`. Both track module
-ownership; `remacs.plugins.reload("my_plugin")` refreshes its current source.
-Alternatively, load a file with `remacs.plugins.load(path)`. Bundled module names
-such as `tree` are shorthand for `remacs.tree` in the loader API.
+`require("my_plugin")` or `vimacs.plugins.load("my_plugin")`. Both track module
+ownership; `vimacs.plugins.reload("my_plugin")` refreshes its current source.
+Alternatively, load a file with `vimacs.plugins.load(path)`. Bundled module names
+such as `tree` are shorthand for `vimacs.tree` in the loader API.
 
-Use `remacs.state` for data that should outlive a reload:
+Use `vimacs.state` for data that should outlive a reload:
 
 ```lua
-remacs.state.counter = remacs.state.counter or { value = 0 }
-local state = remacs.state.counter
+vimacs.state.counter = vimacs.state.counter or { value = 0 }
+local state = vimacs.state.counter
 
-remacs.commands.add("count", function()
+vimacs.commands.add("count", function()
   state.value = state.value + 1
-  remacs.message(tostring(state.value))
+  vimacs.message(tostring(state.value))
 end)
 ```
 
@@ -432,7 +432,7 @@ Module-local variables are recreated when its file reloads. A cached local
 reference to another module still points at that old table; use a fresh
 `require` when a dependency's current configuration matters. The bundled LSP
 plugin follows this rule for Mason. Tree navigation and terminal lifecycle
-state live in `remacs.state`, so reloading their implementations preserves
+state live in `vimacs.state`, so reloading their implementations preserves
 state within the current session.
 
 The loader tracks the commands, maps and hooks registered by each module or
@@ -443,7 +443,7 @@ bundled defaults, and removing a user override on its next reload reveals the
 underlying default again.
 If loading fails, the previous working registrations remain installed and the
 error is displayed. Queued actions from a failed callback are discarded.
-Registration rollback does not restore `remacs.state`, arbitrary globals or
+Registration rollback does not restore `vimacs.state`, arbitrary globals or
 external side effects such as writes performed with Lua's `io` library.
 
 Lua instruction and elapsed-time budgets stop runaway Lua loops, and the editor

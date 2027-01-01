@@ -8,7 +8,7 @@ impl Project {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let root = env::temp_dir().join(format!(
-            "remacs-window-tests-{}-{}",
+            "vimacs-window-tests-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -92,7 +92,7 @@ fn editing_and_undo_are_shared_between_views_of_the_same_buffer() {
     let right = editor.active_window_id();
     editor.doc.row = 1;
     editor.doc.col = 1;
-    editor.command("lua remacs.buffer.insert(remacs.buffer.current(), 'X')");
+    editor.command("lua vimacs.buffer.insert(vimacs.buffer.current(), 'X')");
     assert_eq!(editor.doc.lsp_text(), "abc\ndXef");
     assert!(editor.doc.dirty);
     assert!(editor.window_focus(left));
@@ -137,7 +137,7 @@ fn closing_dirty_window_keeps_buffer_text_and_undo_history_available() {
     editor.screen.size = Some((160, 30));
     assert!(editor.window_split());
     editor.open(two.to_string_lossy().into_owned());
-    editor.command("lua remacs.buffer.insert(remacs.buffer.current(), 'X')");
+    editor.command("lua vimacs.buffer.insert(vimacs.buffer.current(), 'X')");
     let edited_buffer = editor.buffer_ids[editor.active_slot];
     assert!(editor.window_close());
     assert_eq!(editor.windows.len(), 1);
@@ -217,7 +217,7 @@ fn window_focus_clamps_cursor_after_shared_buffer_is_shortened() {
     editor.scroll_row = 3;
     let left = editor.active_window_id();
     assert!(editor.window_split());
-    editor.command("lua remacs.buffer.set_lines(remacs.buffer.current(), {'x'})");
+    editor.command("lua vimacs.buffer.set_lines(vimacs.buffer.current(), {'x'})");
     assert!(
         editor
             .windows
@@ -308,7 +308,7 @@ fn resizing_respects_minimum_width_and_preserves_total_columns() {
 #[test]
 fn closing_last_window_is_rejected_without_losing_unsaved_text() {
     let mut editor = editor("text");
-    editor.command("lua remacs.buffer.insert(remacs.buffer.current(), 'X')");
+    editor.command("lua vimacs.buffer.insert(vimacs.buffer.current(), 'X')");
     let window = editor.active_window_id();
     assert!(!editor.window_close());
     assert_eq!(editor.active_window_id(), window);
@@ -333,7 +333,7 @@ fn closed_window_ids_are_not_reused() {
 #[test]
 fn same_buffer_focus_discards_completion_selection_and_insert_group() {
     let mut editor = editor("text");
-    editor.doc.path = Some(PathBuf::from("/tmp/remacs-window-completion.rs"));
+    editor.doc.path = Some(PathBuf::from("/tmp/vimacs-window-completion.rs"));
     let left = editor.active_window_id();
     assert!(editor.window_split());
     editor.mode = Mode::Insert;
@@ -632,7 +632,7 @@ fn split_tab_shortcut_leaves_insert_visual_prompt_picker_and_terminal_input_alon
     editor.buffer_picker = None;
     // Mark a terminal as focused without spawning a child: the routing guard
     // must consume its keys even before a PTY session has been attached.
-    editor.command("lua remacs.state.toggleterm.active = 'shell'");
+    editor.command("lua vimacs.state.toggleterm.active = 'shell'");
     editor.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE), 10);
     editor.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT), 10);
     assert_eq!(editor.active_window_id(), window);
@@ -689,7 +689,7 @@ fn horizontal_split_obeys_minimum_size_and_lua_opens_a_file() {
     let project = Project::new();
     let other = project.file("bottom.txt", "two");
     e.command(&format!(
-        "lua remacs.window.hsplit([[{}]])",
+        "lua vimacs.window.hsplit([[{}]])",
         other.display()
     ));
     assert_eq!(e.doc.lsp_text(), "two");

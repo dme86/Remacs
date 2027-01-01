@@ -1,11 +1,11 @@
--- Remacs' floating terminal plugin, inspired by toggleterm.nvim.
+-- Vimacs' floating terminal plugin, inspired by toggleterm.nvim.
 -- Lua owns mappings, which session is visible, commands and session lifetime.
 -- The Rust host only supplies PTY I/O and terminal rendering.
 --
--- Override this module or use remacs.keymap from init.lua; no rebuild needed.
+-- Override this module or use vimacs.keymap from init.lua; no rebuild needed.
 local M = {}
-local state = remacs.state.toggleterm or { sessions = {} }
-remacs.state.toggleterm = state
+local state = vimacs.state.toggleterm or { sessions = {} }
+vimacs.state.toggleterm = state
 local sessions = state.sessions
 
 M.dismiss_key = "ctrl-t"
@@ -23,7 +23,7 @@ M.programs = {
 
 function M.binding(key)
   local first, rest = key:match("^(%S+)( .+)$")
-  if first == remacs.keymap.leader() then key = "<leader>" .. rest end
+  if first == vimacs.keymap.leader() then key = "<leader>" .. rest end
   return M.keys[key]
 end
 
@@ -70,12 +70,12 @@ function M.exited(kind)
 end
 
 for kind in pairs(M.programs) do
-  remacs.commands.add(kind, function() remacs.core("terminal", { kind = kind }) end)
+  vimacs.commands.add(kind, function() vimacs.core("terminal", { kind = kind }) end)
 end
-remacs.commands.add("terminal", function() remacs.core("terminal", { kind = "shell" }) end)
+vimacs.commands.add("terminal", function() vimacs.core("terminal", { kind = "shell" }) end)
 for key, kind in pairs(M.keys) do
   local mode = key:match("^ctrl%-") and "global" or "normal"
-  remacs.keymap.set(mode, key, kind)
+  vimacs.keymap.set(mode, key, kind)
 end
 
 return M

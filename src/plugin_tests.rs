@@ -10,7 +10,7 @@ impl Project {
     pub(super) fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let root = env::temp_dir().join(format!(
-            "remacs-managed-plugin-{}-{}",
+            "vimacs-managed-plugin-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -18,18 +18,18 @@ impl Project {
         let project = Self(root);
         project.git(&["init", "--initial-branch=main", "work"]);
         project.git(&["init", "--bare", "--initial-branch=main", "remote.git"]);
-        project.git(&["-C", "work", "config", "user.name", "Remacs Tests"]);
+        project.git(&["-C", "work", "config", "user.name", "Vimacs Tests"]);
         project.git(&[
             "-C",
             "work",
             "config",
             "user.email",
-            "remacs-tests@example.invalid",
+            "vimacs-tests@example.invalid",
         ]);
         std::fs::create_dir_all(project.0.join("config")).unwrap();
         std::fs::write(
             project.0.join("config/init.lua"),
-            "remacs.state.config_saw_plugin = remacs.state.managed_version\n",
+            "vimacs.state.config_saw_plugin = vimacs.state.managed_version\n",
         )
         .unwrap();
         project
@@ -56,7 +56,7 @@ impl Project {
 
     pub(super) fn publish(&self, version: u32) {
         std::fs::write(self.0.join("work/plugin.lua"), format!(
-            "remacs.state.managed_version = {version}\nremacs.commands.add('managed_hello', function() remacs.message('version {version}') end)\n"
+            "vimacs.state.managed_version = {version}\nvimacs.commands.add('managed_hello', function() vimacs.message('version {version}') end)\n"
         )).unwrap();
         self.git(&["-C", "work", "add", "plugin.lua"]);
         self.git(&[
@@ -133,7 +133,7 @@ fn git_plugin_lifecycle_keeps_running_version_until_restart_and_reports_updates(
     );
     editor.command("managed_hello");
     assert_eq!(editor.message, "version 1");
-    editor.command("lua assert(remacs.state.config_saw_plugin == 1); assert(remacs.plugins.list()[1].name == 'demo')");
+    editor.command("lua assert(vimacs.state.config_saw_plugin == 1); assert(vimacs.plugins.list()[1].name == 'demo')");
     assert!(
         !editor.message.starts_with("Lua error"),
         "{}",

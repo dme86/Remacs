@@ -290,10 +290,10 @@ mod image_tests {
                 && html.contains("srcset=\"image/")
                 && html.contains("<img src=\"image/")
         );
-        assert!(html.contains("alt=\"Remacs\" width=\"540\""));
+        assert!(html.contains("alt=\"Vimacs\" width=\"300\""));
         assert_eq!(&rows[..3], &[0, 7, 8]);
-        let md = r#"![Icon](assets/remacs-icon.svg)
-<img src="assets/remacs-icon.svg" onerror="bad()" alt="&quot; test">
+        let md = r#"![Icon](assets/vimacs-dark.svg)
+<img src="assets/vimacs-dark.svg" onerror="bad()" alt="&quot; test">
 <img src="https://example.org/missing.png" alt="offline">"#;
         let (html, _) = document(md, Some(&path), &mut images);
         assert_eq!(html.matches("<img ").count(), 2, "{html}");

@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn repeated_tab_focus_preserves_split_screen_without_full_clear() {
         let root = env::temp_dir().join(format!(
-            "remacs-tab-render-{}-{}",
+            "vimacs-tab-render-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -521,7 +521,7 @@ mod tests {
         let mut parser = terminal(120, 18);
         parser.process(&frame(&mut editor, 120, 18));
         editor.command(
-            "lua remacs.buffer.set_lines(remacs.buffer.current(), {'new text', 'second'})",
+            "lua vimacs.buffer.set_lines(vimacs.buffer.current(), {'new text', 'second'})",
         );
         parser.process(&frame(&mut editor, 120, 18));
         for rect in editor.window_layout(120, 0) {
@@ -730,13 +730,13 @@ mod tests {
         let left = editor.windows[0].id;
         let right = editor.active_window_id();
         let other =
-            env::temp_dir().join(format!("remacs-window-syntax-{}.txt", std::process::id()));
+            env::temp_dir().join(format!("vimacs-window-syntax-{}.txt", std::process::id()));
         std::fs::write(&other, "other buffer").unwrap();
         editor.open(other.to_string_lossy().into_owned());
         frame(&mut editor, 120, 18);
         editor.window_focus(left);
         editor.command(
-            "lua remacs.buffer.set_lines(remacs.buffer.current(), {'/*', 'let value = 1;'})",
+            "lua vimacs.buffer.set_lines(vimacs.buffer.current(), {'/*', 'let value = 1;'})",
         );
         let mut parser = terminal(120, 18);
         parser.process(&frame(&mut editor, 120, 18));

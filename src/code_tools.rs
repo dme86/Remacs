@@ -515,7 +515,7 @@ mod tests {
             use std::sync::atomic::{AtomicU64, Ordering};
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = env::temp_dir().join(format!(
-                "remacs-code-tools-{}-{}-{}",
+                "vimacs-code-tools-{}-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed),
                 std::time::SystemTime::now()

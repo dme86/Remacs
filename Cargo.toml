@@ -1,10 +1,10 @@
 [package]
-name = "remacs"
-version = "0.1.0"
+name = "vimacs"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "A tiny Rust terminal editor with Emacs-inspired keybindings"
-repository = "https://github.com/dme86/Remacs"
+repository = "https://github.com/dme86/vimacs"
 
 [dependencies]
 # Native macOS pasteboard and Linux X11/Wayland clipboard (text only).

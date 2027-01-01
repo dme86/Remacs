@@ -1,6 +1,6 @@
 -- Public, versioned editor API. Rust executes queued mutations after callbacks
 -- return; Lua never retains a reference to the Rust Editor.
-local r = remacs
+local r = vimacs
 r.api_version = 1
 r.state = {}
 r._context = { buffers = {}, mode = "normal" }
@@ -465,15 +465,15 @@ end
 
 function r._load_module(name, reload)
   local bundled = { tree = true, toggleterm = true, lsp = true, mason = true, defaults = true }
-  if bundled[name] then name = "remacs." .. name end
+  if bundled[name] then name = "vimacs." .. name end
   if not reload and package.loaded[name] then return package.loaded[name] end
   local targets = { name }
   -- The LSP module may retain the shared Mason module in a local variable.
-  if name == "remacs.mason" then targets[#targets + 1] = "remacs.lsp" end
+  if name == "vimacs.mason" then targets[#targets + 1] = "vimacs.lsp" end
   return transaction(targets, function()
     if reload then for _, target in ipairs(targets) do package.loaded[target] = nil end end
     local result = require(name)
-    if reload and #targets > 1 then require("remacs.lsp") end
+    if reload and #targets > 1 then require("vimacs.lsp") end
     return result
   end)
 end

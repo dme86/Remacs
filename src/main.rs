@@ -1,4 +1,4 @@
-//! Remacs: a minimal terminal editor with Vim-style modes and Doom-inspired leader keys.
+//! Vimacs: a minimal terminal editor with Vim-style modes and Doom-inspired leader keys.
 mod bufferline;
 mod clipboard;
 mod code_tools;
@@ -411,7 +411,7 @@ impl Editor {
             completion_due: None,
             mason,
             managed_plugins: plugin_manager::Manager::new(if cfg!(test) {
-                env::temp_dir().join(format!("remacs-no-user-plugins-{}", std::process::id()))
+                env::temp_dir().join(format!("vimacs-no-user-plugins-{}", std::process::id()))
             } else {
                 plugin_manager::default_root()
             }),
@@ -852,7 +852,7 @@ impl Editor {
 
     fn apply_lsp_definition(&mut self, target: lsp::Target) {
         // LSP coordinates are UTF-16 code units (or negotiated UTF-8/32).
-        // Remacs stores Unicode scalar indices in Vec<char>.
+        // Vimacs stores Unicode scalar indices in Vec<char>.
         let line_in_buffer = if self
             .doc
             .path
@@ -1164,7 +1164,7 @@ impl Editor {
     fn visit_location(&mut self, target: Location, linewise: bool) -> bool {
         let slot = self.named_slot(&target.path);
         // In-memory buffers take precedence: a file may have been deleted
-        // on disk while its modified contents remain open in Remacs.
+        // on disk while its modified contents remain open in Vimacs.
         if slot.is_none() && !target.path.is_file() {
             self.message = format!("Jump target missing: {}", target.path.display());
             return false;
@@ -1942,7 +1942,7 @@ impl Editor {
 
     /// Prefer fresh text copied in another application, preserving the
     /// semantics of an unchanged linewise register. If the OS clipboard is not
-    /// available (e.g. a remote/headless session), use Remacs' own register.
+    /// available (e.g. a remote/headless session), use Vimacs' own register.
     fn paste_clipboard(&mut self, before: bool) {
         let value = match self.clipboard.read() {
             Ok(text) => {
@@ -3509,7 +3509,7 @@ impl Editor {
             let issues = diagnostics::summary(self.lsp.diagnostics(&self.doc));
             let hint = self.context_hint();
             let status = format!(
-                " {mark} Remacs [{mode}]{issues}{hint} | B {}/{}  ●{dirty}{save_hint}{plugin_hint} | {filename} | {language}{pane} | Ln {}, Col {} ",
+                " {mark} Vimacs [{mode}]{issues}{hint} | B {}/{}  ●{dirty}{save_hint}{plugin_hint} | {filename} | {language}{pane} | Ln {}, Col {} ",
                 self.active_slot + 1, self.slots.len(),
                 self.doc.row + 1, self.doc.col + 1
             );
@@ -4065,7 +4065,7 @@ fn main() -> io::Result<()> {
     let mut args = env::args().skip(1);
     let path = args.next();
     if matches!(path.as_deref(), Some("--help") | Some("-h")) {
-        println!("Remacs — minimal modal terminal editor\nUsage: remacs [file] | --version | --check-update | --upgrade\nDefaults: SPC f f Open | SPC f s Save | SPC q q Quit | :leader / :winmod Key settings\nInsert: i | Normal: Esc | F1 Context help | Commands: :w :q :q!");
+        println!("Vimacs — minimal modal terminal editor\nUsage: vimacs [file] | --version | --check-update | --upgrade\nDefaults: SPC f f Open | SPC f s Save | SPC q q Quit | :leader / :winmod Key settings\nInsert: i | Normal: Esc | F1 Context help | Commands: :w :q :q!");
         return Ok(());
     }
     if matches!(path.as_deref(), Some("--version") | Some("-V")) {
@@ -4073,7 +4073,7 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
     if args.next().is_some() {
-        eprintln!("Usage: remacs [file] | --version | --check-update | --upgrade");
+        eprintln!("Usage: vimacs [file] | --version | --check-update | --upgrade");
         std::process::exit(2);
     }
     if matches!(path.as_deref(), Some("--check-update" | "--upgrade")) {
@@ -4167,7 +4167,7 @@ mod tests {
     fn temporary_buffer_project() -> PathBuf {
         static NEXT_PROJECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
-            "remacs-buffers-{}-{}-{}",
+            "vimacs-buffers-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -5518,7 +5518,7 @@ mod tests {
     #[test]
     fn focused_tree_slash_opens_visible_fuzzy_dialog_and_opens_file() {
         let temp = std::env::temp_dir().join(format!(
-            "remacs-finder-ui-{}-{}",
+            "vimacs-finder-ui-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -5704,7 +5704,7 @@ mod tests {
     fn command_selection_is_explicit_and_tracks_lua() {
         let mut editor = Editor::new(Document::from_text(""));
         editor.command(
-            "lua remacs.commands.add('zzexample', function() remacs.message('custom ok') end)",
+            "lua vimacs.commands.add('zzexample', function() vimacs.message('custom ok') end)",
         );
         press_chars(&mut editor, ":zz");
         press(&mut editor, KeyCode::Enter);
@@ -6525,7 +6525,7 @@ mod tests {
         let root = temporary_buffer_project();
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("Cargo.toml"),
-            "[package]\nname = \"remacs-editor-completion\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+            "[package]\nname = \"vimacs-editor-completion\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
         let text = "pub struct Widget { pub width: u32 }\npub fn run() { let widget = Widget { width: 42 }; widget.wid }\n";
         let source = root.join("src/lib.rs");
         std::fs::write(&source, text).unwrap();

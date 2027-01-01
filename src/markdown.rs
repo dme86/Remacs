@@ -325,7 +325,7 @@ mod image_tests {
         assert!(light.len() < dark.len());
         e.command("md images off");
         let fallback = draw(&mut e);
-        assert!(fallback.contains("Image · Remacs") && !fallback.contains('▀'));
+        assert!(fallback.contains("Image · Vimacs") && !fallback.contains('▀'));
     }
 
     #[test]

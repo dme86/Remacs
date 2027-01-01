@@ -1,7 +1,7 @@
 //! Nonblocking installer backend for plugins/mason.lua.
 //! Only typed package-manager argv is executed; no shell evaluation, no
 //! arbitrary remote archive extraction and no background network on startup
-//! unless explicitly enabled in Lua. Managed binaries live under Remacs data.
+//! unless explicitly enabled in Lua. Managed binaries live under Vimacs data.
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
@@ -54,7 +54,7 @@ pub struct Manager {
 }
 
 pub fn default_root() -> PathBuf {
-    if let Some(value) = env::var_os("REMACS_MASON_HOME") {
+    if let Some(value) = env::var_os("VIMACS_MASON_HOME") {
         let path = PathBuf::from(value);
         if path.is_absolute() {
             return path;
@@ -65,7 +65,7 @@ pub fn default_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."));
     #[cfg(target_os = "macos")]
     {
-        home.join("Library/Application Support/Remacs/mason")
+        home.join("Library/Application Support/Vimacs/mason")
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -73,7 +73,7 @@ pub fn default_root() -> PathBuf {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".local/share"))
-            .join("remacs/mason")
+            .join("vimacs/mason")
     }
 }
 
@@ -475,7 +475,7 @@ mod tests {
         .unwrap();
         let mut manager = Manager::new(&plugin).unwrap();
         manager.root = std::env::temp_dir().join(format!(
-            "remacs-mason-test-{}-{}",
+            "vimacs-mason-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -634,7 +634,7 @@ mod tests {
         });
         let pid = manager.active.as_ref().unwrap().child.id();
         runtime
-            .eval("require('remacs.mason').ensure_installed = { 'jsonls' }")
+            .eval("require('vimacs.mason').ensure_installed = { 'jsonls' }")
             .unwrap();
         manager.reload_catalog(&plugin).unwrap();
         assert_eq!(manager.tools.len(), 1);
@@ -679,7 +679,7 @@ mod tests {
         });
         let count = manager.tools.len();
         runtime
-            .eval("require('remacs.mason').ensure_installed = { 'unknown' }")
+            .eval("require('vimacs.mason').ensure_installed = { 'unknown' }")
             .unwrap();
         assert!(manager.reload_catalog(&plugin).is_err());
         assert_eq!(manager.tools.len(), count);

@@ -83,7 +83,7 @@ impl LspPlugin {
         if command.is_empty() || command[0].is_empty() {
             return Err(mlua::Error::external("LSP command cannot be empty"));
         }
-        // Prefer a private, Remacs-managed LSP binary when installed;
+        // Prefer a private, Vimacs-managed LSP binary when installed;
         // otherwise use the user's own PATH (rustup, brew, system packages).
         command[0] = crate::mason::resolve_command(&command[0]);
         let roots = server
@@ -179,7 +179,7 @@ mod tests {
         let lsp = LspPlugin::new(runtime.clone()).unwrap();
         let mason = crate::mason_plugin::MasonPlugin::new(runtime.clone()).unwrap();
         runtime
-            .eval("require('remacs.mason').ensure_installed = { 'gopls' }")
+            .eval("require('vimacs.mason').ensure_installed = { 'gopls' }")
             .unwrap();
         assert_eq!(mason.tools().unwrap().len(), 1);
         assert_eq!(mason.tools().unwrap()[0].id, "gopls");
@@ -243,7 +243,7 @@ mod tests {
     #[test]
     fn root_of_relative_rust_file_is_absolute_and_git_worktrees_work() {
         let root = std::env::temp_dir().join(format!(
-            "remacs-lsp-root-{}-{}",
+            "vimacs-lsp-root-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

@@ -1,8 +1,8 @@
--- Remacs file explorer / fuzzy finder in the shared editor Lua runtime.
+-- Vimacs file explorer / fuzzy finder in the shared editor Lua runtime.
 -- Filesystem listing is provided by the Rust host. Tree and search state are
 -- managed in Lua; no filesystem writes or editor buffer mutations happen here.
 
-local tree = remacs.state.tree or {
+local tree = vimacs.state.tree or {
   root = ".",
   nodes = {},
   expanded = {},
@@ -18,7 +18,7 @@ local tree = remacs.state.tree or {
   search_top = 1,
 }
 
-remacs.state.tree = tree
+vimacs.state.tree = tree
 
 local MAX_NODES = 10000
 local MAX_SEARCH_FILES = 20000
@@ -47,7 +47,7 @@ local function refresh_tree()
 
   local function walk(directory, depth)
     if depth > MAX_SEARCH_DEPTH or #nodes >= MAX_NODES then return end
-    local ok, entries = pcall(remacs.fs.list, directory)
+    local ok, entries = pcall(vimacs.fs.list, directory)
     if not ok then return end
     for _, entry in ipairs(entries) do
       if #nodes >= MAX_NODES then return end
@@ -85,7 +85,7 @@ local function scan_files()
   local files = {}
   local function walk(directory, prefix, depth)
     if depth > MAX_SEARCH_DEPTH or #files >= MAX_SEARCH_FILES then return end
-    local ok, entries = pcall(remacs.fs.list, directory)
+    local ok, entries = pcall(vimacs.fs.list, directory)
     if not ok then return end
     for _, entry in ipairs(entries) do
       if #files >= MAX_SEARCH_FILES then return end
@@ -370,9 +370,9 @@ function tree.render(height)
   }
 end
 
-remacs.commands.add("tree", function() remacs.core("tree_toggle") end)
-remacs.keymap.set("global", "ctrl-n", "tree")
-remacs.keymap.set("normal", "<leader> o p", "tree")
-remacs.keymap.set("normal", "<leader> f t", "tree")
+vimacs.commands.add("tree", function() vimacs.core("tree_toggle") end)
+vimacs.keymap.set("global", "ctrl-n", "tree")
+vimacs.keymap.set("normal", "<leader> o p", "tree")
+vimacs.keymap.set("normal", "<leader> f t", "tree")
 
 return tree
