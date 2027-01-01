@@ -2,7 +2,7 @@
 
 Cargo's package metadata defines the version, executable name and repository
 used by the updater. Keep the Git tag identical to the version with a leading
-`v`. The first Vimacs tag is planned as `v0.2.0`.
+`v`. The first Vimacs tag is `v0.2.0`.
 
 | Change | Example |
 | --- | --- |

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title · Vimacs</title>
+<link rel="icon" href="vimacs.svg">
+<link rel="stylesheet" href="style.css">
+<script defer src="search.js"></script>
+<script defer src="guide.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header><a class="brand" href="index.html">vimacs<span> / handbook</span></a>
+<button id="menu" aria-controls="chapters" aria-expanded="false">Chapters</button>
+<a href="$repo">GitHub ↗</a><a class="cta" href="$repo/releases/latest">Download</a></header>
+<div class="layout">
+<nav id="chapters" aria-label="Handbook">
+<label>Search the handbook<input id="search" type="search" placeholder="Search topics or keys…" autocomplete="off"></label>
+<div id="hits" aria-live="polite"></div><div id="list">$nav</div>
+</nav>
+<main id="content">
+$toc
+$body
+<footer><div>$previous</div><div>$following</div></footer>
+<a class="source" href="$repo/blob/main/docs/$name.md">View this chapter on GitHub ↗</a>
+</main></div>
+</body></html>

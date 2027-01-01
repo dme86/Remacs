@@ -1,0 +1,138 @@
+# Keyboard shortcuts
+
+Use **F1** to see actions for your current position. Start with the [first file tutorial](first-file.md) if you are new to modes.
+
+## Quick reference
+
+Vimacs starts in **NORMAL** mode. Press **`i`** to enter **INSERT** mode and
+**`Esc`** to go back. Commands below use sequential keys: `SPC f f` means
+press Space, then `f`, then `f` — not all three together. The minibuffer
+shows the sequence so far and the available next keys. Throughout this guide,
+`SPC` stands for the [configurable leader](#leader-and-window-shortcuts).
+
+| Action | Shortcut |
+| --- | --- |
+| Insert mode | **`i`**, **`a`**, **`I`**, **`A`**, **`o`**, **`O`** |
+| Normal mode | **`Esc`** |
+| Move | **`h` / `j` / `k` / `l`**, arrows, **`w` / `b`**, optional count (e.g. **`5j`**, **`12k`**) |
+| Search forward / backward | **`/`** / **`?`** then text and **Enter** |
+| Repeat search / reverse direction | **`n`** / **`N`**, optionally with a count like **`3n`** |
+| Replace on this line or throughout the buffer | **`:s/old/new/g`** or **`:%s/old/new/g`** |
+| Beginning / end of line | **`0` / `$`** |
+| First / last line | **gg / G**, absolute jump via **42G** or **42gg** |
+| Go to line number | **`:42`**, then **Enter** (first nonblank on line 42) |
+| Scroll down / up half a page | **Ctrl+D / Ctrl+U** (Normal or Visual) |
+| Scroll forward / back a page | **Ctrl+F / Ctrl+B** (Normal or Visual), **PageDown / PageUp** (Normal, Insert or Visual) |
+| Jump backwards / forwards | **Ctrl+O / Ctrl+I** or **Alt+Left / Alt+Right** |
+| Previous / next edit (global) | **g; / g,** |
+| Set local / global mark | **ma / mA** |
+| Jump to mark | **'a** (line) / **`a** (exact column), uppercase for cross-file |
+| Select function (Tree-sitter) | **`vaf`** or **`SPC v f`** |
+| Diagnostics list / current line | **`SPC l d`** or **`:diagnostics`** / **`gl`** |
+| Next / previous diagnostic | **`]d`** / **`[d`** |
+| Context help and searchable actions | **F1**, **`SPC ?`** or **`:help`** |
+| Find references / go to implementation | **`gr`** / **`gi`** |
+| Peek at definition | **`gD`** (uppercase D) |
+| Rename symbol / code actions | **`SPC c r`** / **`SPC c a`** |
+| LSP definition and hover | **`gd`** and **`K`** |
+| Function signature and argument help | Automatic in calls, **Ctrl+K** in Insert mode or **`:signature`** |
+| Scroll documentation / cycle overloads | **Alt+↑/↓** / **Alt+[** and **Alt+]** |
+| Code completion (Insert mode) | Automatic, or **Ctrl+Space**; **↑/↓** choose, **Tab** accept |
+| Language-server manager | **`:mason`** or **`SPC l m`** |
+| Bundled and Git plugins | **`:plugins`** |
+| Select characters / whole lines | **`v` / `V`** (Shift+V), then move the cursor. **`Esc`** cancels |
+| Move selected lines down / up | **`J` / `K`** in either Visual mode, optionally preceded by a count |
+| Markdown in the browser | **`SPC m b`** or **`:md browser`** |
+| Live Markdown preview | **F5**, **`SPC m p`** or **`:md`** |
+| Yank / delete / change / paste over selection | **`y` / `d` / `c` / `p`** in either Visual mode |
+| Delete character / line | **`x` / `dd`** |
+| Yank line / paste after / paste before | **`yy` / `p` / `P`** (system clipboard shared with other apps) |
+| Undo / redo | **`u` / `Ctrl+R`** |
+| Open file in a buffer | **`SPC f f`** (or select in tree) |
+| Switch buffers (searchable picker) | **`Ctrl+P`** or **`SPC b b`** |
+| Next / previous buffer | **`Alt+n`** / **`Alt+p`**, **`Ctrl+PageDown`** / **`Ctrl+PageUp`** or `SPC b n/p` |
+| Focus split left / down / up / right | Hold **Alt** and press **h / j / k / l** |
+| Split below / to the right | **Alt+s** / **Alt+d** |
+| Toggle the buffer line | **`SPC b t`** or **`:bufferline`** |
+| Toggle last buffer | **`SPC b l`** |
+| Close current buffer (only if saved) | **`SPC b d`** |
+| Split vertically (side by side) | **`SPC w v`**, **`Ctrl+W v`** or **`Ctrl+X 3`** |
+| Split horizontally (top and bottom) | **`SPC w s`**, **`Ctrl+W s`** or **`Ctrl+X 2`** |
+| Focus below / above | **`SPC w j`** / **`SPC w k`**, or **`Ctrl+W j`** / **`Ctrl+W k`** |
+| Grow / shrink height | **`SPC w +`** / **`SPC w -`**, or **`Ctrl+W +`** / **`Ctrl+W -`** |
+| Focus left / right window | **`SPC w h` / `SPC w l`**, or **`Ctrl+W h` / `Ctrl+W l`** |
+| Next / previous window | **Tab** cycles forward when the tree is hidden; **`SPC w w` / `SPC w W`**, **`Ctrl+W w` / `Ctrl+W W`**; **`Ctrl+X o`** cycles |
+| Close window / keep only this window | **`SPC w c` / `SPC w o`**, **`Ctrl+W c` / `Ctrl+W o`**, or **`Ctrl+X 0` / `Ctrl+X 1`** |
+| Grow / shrink window; equal widths | **`SPC w >` / `SPC w <`**; **`SPC w =`** (also **`Ctrl+W`** variants) |
+| Toggle project file tree | **`SPC o p`**, **`SPC f t`** or **`Ctrl+N`** |
+| Floating LazyGit (Lua toggleterm plugin) | **`SPC g`** |
+| Floating project shell | **`Ctrl+T`** or **`SPC t`** |
+| Save current buffer | **`SPC f s`** |
+| Save all modified named buffers | **`SPC b s`** or **`:wa`** / **`:wall`** |
+| Quit (prompts if modified) | **`SPC q q`** |
+| Command minibuffer | **`:`** then a line number, `w`, `q`, `q!`, `wq`, `e FILE`, `w FILE`, `buffers`, `bn`, `bp`, `b#`, `bd`, `bd!`, `wa` or `wall` |
+| Legacy Emacs-style file shortcuts | **`Ctrl+X Ctrl+F`**, **`Ctrl+X Ctrl+S`**, **`Ctrl+X Ctrl+C`** |
+
+### Leader and window shortcuts
+
+Type `:leader ,` and press Enter to use comma. Now `, f s` saves and `, w v`
+splits to the right. Try `:leader f6` for a function key or `:leader space` to
+restore Space. Run `:leader` to check the current prefix. Vimacs rejects
+reserved keys and conflicting single-key actions, keeping the previous leader.
+
+In Normal mode, **hold Alt** (Option on macOS) and press a key below. Keep
+holding Alt to repeat actions or move across several windows. The terminal
+sends each combination as a unit. Pressing Alt alone does nothing.
+
+| While holding Alt | Action |
+| --- | --- |
+| `h j k l` | Focus left, down, up or right. With one window, `j/k` still cycle buffers. |
+| `s` / `d` | Open another view below / to the right |
+| `w` / `Shift+w` | Next / previous window in layout order |
+| `1` through `9` | Focus the matching window label, e.g. `2` for W2 |
+| `Shift+h/l` or `Shift+←/→` | Shrink / grow width |
+| `Shift+k/j` or `Shift+↑/↓` | Shrink / grow height |
+| `e` | Equalize split sizes |
+| `n` / `p` | Next / previous buffer, even with multiple splits |
+
+Use `:winmod` for a reminder, `:winmod ctrl-alt` to move these actions,
+`:winmod off` to disable them or `:winmod alt` to restore them. The original
+Alt+j/k buffer bindings return when you move or disable the shortcuts.
+Alt+Left/Right keep navigating jump history and Alt+Up/Down scroll LSP help.
+
+The commands apply to this session. To keep your choice, put these lines in
+[`~/.config/vimacs/init.lua`](lua-api.md#configuration-and-interactive-development)
+and run `:reload`. See [examples/init.lua](../examples/init.lua) for custom bindings.
+
+```lua
+vimacs.keymap.set_leader(",")
+vimacs.keymap.set_winmod("alt")
+```
+
+On macOS, if Option produces special characters, configure the terminal to
+send **Option as Meta** (Esc prefix). Where supported, use left Option for
+Meta and keep right Option for typing symbols. Some terminals intercept
+number keys or modified arrows. The leader and Ctrl+W bindings remain available.
+
+The editor supports multiple independent file buffers, a status line, a minibuffer,
+UTF-8 text editing, basic horizontal/vertical scrolling, and CRLF/LF preservation.
+This is a **small subset** of Vim/Evil, not full compatibility with Doom Emacs.
+
+Line numbers in `:NUM` are one-based: `:0` goes to the first line and a number
+past the end goes to the last. Scrolling moves the viewport and cursor together,
+keeping the cursor's screen row until a file boundary. Half-page scrolling uses
+half the visible text height; in Normal mode, a count such as `3 Ctrl+D` moves
+exactly three lines for that command only. Full pages leave two context lines (where space
+allows); `3 Ctrl+F` moves three pages. Counts are consumed by the scroll and do
+not affect the next motion. `Ctrl+V` / `Alt+V` remain full-page aliases, while
+`Ctrl+PageDown` / `Ctrl+PageUp` still switch buffers in Normal mode. Scrolling
+in Visual mode extends the selection. Return to a line-jump or scroll origin
+with `Ctrl+O` in Normal mode. Prompts, search fields, the file tree and floating
+terminals retain their own key handling.
+
+## Command suggestions
+
+Type `:` to see live command names, including your Lua commands. Keep typing to
+filter by prefix, use ↑/↓ to select, Tab to complete, Enter to run or Esc to
+cancel. Without a selection Enter runs exactly what you typed. Try `:plugins `
+or `:md images ` with a trailing space for subcommands.
