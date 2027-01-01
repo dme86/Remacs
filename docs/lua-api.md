@@ -443,10 +443,16 @@ do not accumulate. Registrations belonging to other files remain available.
 Reload preserves each owner's priority: user overrides survive a reload of
 bundled defaults, and removing a user override on its next reload reveals the
 underlying default again.
-If loading fails, the previous working registrations remain installed and the
-error is displayed. Queued actions from a failed callback are discarded.
-Registration rollback does not restore `vimacs.state`, arbitrary globals or
-external side effects such as writes performed with Lua's `io` library.
+
+### Reload and rollback
+
+On current main, a reload inside a command, key binding, hook or module callback is provisional until the outer callback succeeds. Nested calls have their own savepoints. Catching an inner failure with `pcall` keeps the caller's earlier queued work. An uncaught failure discards that callback's actions, including pending releases. Independently dispatched hooks keep their own boundaries.
+
+- A failed setup cleans up attempted instances in reverse order. Rollback restores the prior registrations, loaded module entries and plain tables in `vimacs.state` as of the lifecycle change. Repeated references and cycles keep their identity.
+- On success, the old teardown sees the retiring generation's registrations, module cache and state. Its editor actions are discarded. It cannot remove a replacement's mappings, views or timers. Close external resources through handles local to that generation.
+- Before retiring a generation the host checks pending resource limits, buffer and window identities, and draft revisions. Deferred actions then execute in order. A later I/O error, a process failure or an editor change after validation cannot undo host operations already applied. Errors appear in the editor or fail headless execution.
+
+Ordinary callbacks do not copy all plugin state. Arbitrary globals, captured variables outside the tracked state, metatables, userdata and external effects such as file writes are outside rollback. The v0.3.0 release has narrower guarantees around nested reloads. See [runtime behavior by version](api.md#runtime-behavior-by-version) for cancellation, overlays and Git subscriptions.
 
 Lua instruction and elapsed-time budgets stop runaway Lua loops, and the editor
 bounds queued actions and event processing. These limits help contain accidental

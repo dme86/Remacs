@@ -37,9 +37,14 @@ local function discard(checkpoint)
 end
 
 -- Mutations queued by a failed callback must never reach editor buffers.
+-- Keep the hot path free of state copies. Only lifecycle operations add
+-- snapshots to this journal. Every callback is a nested savepoint.
+local journal, depth, cleaning = {}, 0, false
+local finish
 local labels=setmetatable({},{__mode="k"})
 local function invoke(callback, ...)
-  local checkpoint = #actions
+  local checkpoint, mark = #actions, #journal
+  depth = depth + 1
   local start = r._clock()
   local result = table.pack(pcall(callback, ...))
   local elapsed = r._clock()-start
@@ -49,17 +54,20 @@ local function invoke(callback, ...)
     info.max_ms, info.slowest = elapsed, labels[callback] or tostring(callback)
   end
   timings[owner] = info
-  if not result[1] then
-    discard(checkpoint)
-    error(result[2], 0)
-  end
-  return table.unpack(result, 2, result.n)
+  return finish(result, checkpoint, mark)
 end
 
 local function register(registry, key, entry)
   local kind = registry == commands and "commands" or registry == mappings and "mappings"
     or registry == options and "options" or "hooks"
   if type(entry.callback)=="function" then labels[entry.callback]=kind.." "..key end
+  if depth > 0 and not cleaning then
+    local previous = registry[key]
+    journal[#journal+1] = {undo=function()
+      registry[key] = previous
+      prefix_dirty = true
+    end}
+  end
   local preserved = preserved_priorities[owner]
   local priorities = preserved and preserved[kind]
   next_priority = next_priority + 1
@@ -415,6 +423,7 @@ function r.core(name, args)
   queue({ kind = "core", name = name, args = args or {} })
 end
 function r._take_actions()
+  assert(depth==0 and not cleaning,"cannot drain actions during a callback")
   local result = actions
   actions = {}
   return result
@@ -461,6 +470,11 @@ end
 -- existing closures. Only plain Lua state is transactional.
 local function checkpoint_state()
   local root, saved, todo = r.state, {}, {r.state}
+  -- Reload passes these tables to the next setup. A teardown can still
+  -- hold a local reference even if the table is not stored in vimacs.state.
+  for _, instance in pairs(lifecycle) do
+    todo[#todo+1] = instance.opts
+  end
   while #todo>0 do
     local t=table.remove(todo)
     if type(t)=="table" and not saved[t] then
@@ -482,40 +496,100 @@ local function checkpoint_state()
   end
 end
 
--- Nested setup shares an outer commit boundary. Never tear down the old
--- instance while its replacement can still be rolled back.
-local pending
-local function setup_module(name,m,opts)
-  if m.teardown then
-    pending.abort[#pending.abort+1]={name,m.teardown}
+-- Registrations use copy-on-write layers. Restore the original maps by
+-- identity so that nested savepoints and existing closures remain valid.
+local function snapshot()
+  local restore_state = checkpoint_state()
+  local loaded = copy(package.loaded)
+  local c, m, h, o = commands, mappings, hooks, options
+  local res, life, subs = resources, lifecycle, subscriptions
+  local priority = next_priority
+  return function()
+    restore_state()
+    for key in pairs(package.loaded) do package.loaded[key] = nil end
+    for key, value in pairs(loaded) do package.loaded[key] = value end
+    commands, mappings, hooks, options = c, m, h, o
+    resources, lifecycle, subscriptions = res, life, subs
+    next_priority, prefix_dirty = priority, true
   end
-  m.setup(opts)
-  lifecycle[name]={teardown=m.teardown,opts=opts}
 end
 
-local function cleanup(entry)
-  local saved = actions
-  actions = {}
-  local ok,err = pcall(r._with_owner,entry[1],invoke,entry[2])
-  actions=saved
-  if not ok then r.message("teardown failed for "..entry[1].." - "..tostring(err)) end
+local function fork()
+  commands, mappings, hooks, options = copy(commands), copy(mappings), copy(hooks), copy(options)
+  resources, lifecycle, subscriptions = copy(resources), copy(lifecycle), copy(subscriptions)
+end
+
+-- Run teardown against the retiring generation, including its package cache.
+-- Even a callback holding a reference to a shared state table cannot erase
+-- the live generation's values. Never deliver teardown actions to the host.
+local function cleanup(name, callback, retiring)
+  local restore, saved = snapshot(), actions
+  if retiring then retiring() end
+  fork()
+  actions, cleaning = {}, true
+  local ok, err = pcall(r._with_owner, name, invoke, callback)
+  actions, cleaning = saved, false
+  restore()
+  if not ok and #actions < 4096 then
+    r.message("teardown failed for "..name.." - "..tostring(err))
+  end
+end
+
+finish = function(result, checkpoint, mark)
+  local changed = false
+  if result[1] and depth == 1 then
+    for _, item in ipairs(journal) do
+      if item.restore then changed = true break end
+    end
+  end
+  if changed and r._preflight then
+    local ok, err = pcall(r._preflight, actions)
+    if not ok then result = table.pack(false, err) end
+  end
+  if not result[1] then
+    for i = #journal, mark+1, -1 do
+      local item = journal[i]
+      journal[i] = nil
+      if item.abort then item.abort() end
+      if item.undo then item.undo() end
+      if item.restore then
+        discard(item.checkpoint)
+        item.restore()
+      end
+    end
+    discard(checkpoint)
+  elseif depth == 1 and #journal > 0 then
+    local entries = journal
+    journal = {}
+    for _, item in ipairs(entries) do
+      if item.commit then item.commit() end
+    end
+    if changed then r._generation_committed() end
+  end
+  depth = depth - 1
+  if not result[1] then error(result[2], 0) end
+  return table.unpack(result, 2, result.n)
+end
+
+local function setup_module(name, module, opts)
+  local teardown = module.teardown
+  if teardown then
+    journal[#journal+1] = {abort=function() cleanup(name, teardown) end}
+  end
+  module.setup(opts)
+  lifecycle[name] = {teardown=teardown, opts=opts}
 end
 
 local function transaction(owners, callback)
+  assert(not cleaning, "cannot start a plugin lifecycle change during teardown")
   assert(#actions+#owners<=4096,"not enough action capacity for reload")
-  local restore=checkpoint_state()
-  local outer=pending
-  pending=pending or {abort={},commit={}}
-  local abort_at,commit_at=#pending.abort,#pending.commit
-  local previous_subscriptions=subscriptions
-  subscriptions=copy(subscriptions)
-  local old_commands, old_mappings, old_hooks, old_options = commands, mappings, hooks, options
-  local old_resources, old_lifecycle = resources,lifecycle
-  resources,lifecycle = copy(resources),copy(lifecycle)
+  local checkpoint, mark = #actions, #journal
+  local restore, previous = snapshot(), lifecycle
+  journal[#journal+1] = {restore=restore, checkpoint=checkpoint}
+  depth = depth + 1
+  fork()
   local old_preserved = preserved_priorities
   preserved_priorities = copy(preserved_priorities)
-  local old_loaded, checkpoint = copy(package.loaded), #actions
-  commands, mappings, hooks, options = copy(commands), copy(mappings), copy(hooks), copy(options)
   for _, who in ipairs(owners) do
     -- Preserve an existing owner's position below later user overrides while
     -- reloading it. Outside reload, every explicit registration wins normally.
@@ -538,35 +612,17 @@ local function transaction(owners, callback)
   prefix_dirty = true
   local result = table.pack(pcall(callback))
   preserved_priorities = old_preserved
-  if not result[1] then
-    for i=#pending.abort,abort_at+1,-1 do
-      cleanup(pending.abort[i])
-      pending.abort[i]=nil
+  if result[1] then
+    for _, who in ipairs(owners) do
+      local old = previous[who]
+      if old and old.teardown then
+        journal[#journal+1] = {commit=function() cleanup(who, old.teardown, restore) end}
+      end
     end
-    for i=#pending.commit,commit_at+1,-1 do pending.commit[i]=nil end
-    pending=outer
-    subscriptions=previous_subscriptions
-    restore()
-    resources,lifecycle = old_resources,old_lifecycle
-    commands, mappings, hooks, options = old_commands, old_mappings, old_hooks, old_options
-    for key in pairs(package.loaded) do package.loaded[key] = nil end
-    for key, value in pairs(old_loaded) do package.loaded[key] = value end
-    for i = #actions, checkpoint + 1, -1 do actions[i] = nil end
     prefix_dirty = true
-    error(result[2], 0)
+    r._cancel_keys()
   end
-  for _,who in ipairs(owners) do
-    local old = old_lifecycle[who]
-    if old and old.teardown then pending.commit[#pending.commit+1]={who,old.teardown} end
-  end
-  local committed=pending.commit
-  pending=outer
-  if not outer then
-    for _,entry in ipairs(committed) do cleanup(entry) end
-  end
-  prefix_dirty = true
-  r._cancel_keys()
-  return table.unpack(result, 2, result.n)
+  return finish(result, checkpoint, mark)
 end
 
 function r._load_module(name, reload)
@@ -649,11 +705,11 @@ local function edit_draft(id,edit,first,last)
       "pending edits for this buffer; combine them in one transaction")
   end
   local checkpoint = #actions
-  local ok,err = pcall(edit,draft)
-  local changed = #actions~=checkpoint
-  discard(checkpoint)
-  if not ok then error(err,0) end
-  assert(not changed,"edit the draft directly inside a transaction")
+  local mark = #journal
+  invoke(function()
+    edit(draft)
+    assert(#actions==checkpoint and #journal==mark,"edit the draft directly inside a transaction")
+  end)
   assert(draft.id==(id or r.buffer.current()),"cannot change buffer identity")
   assert(math.type(draft.row)=="integer" and draft.row>0 and math.type(draft.col)=="integer" and draft.col>0,"invalid cursor")
   r.buffer.set_lines(draft.id,draft.lines)
@@ -725,6 +781,7 @@ function r.async.watch(path,callback)
 end
 function r.async.run(argv,callback,cwd)
   assert(type(argv)=="table" and #argv>0,"expected argv")
+  assert(cwd==nil or type(cwd)=="string","expected a working directory")
   for _,arg in ipairs(argv) do assert(type(arg)=="string","expected string argument") end
   return job({ms=0,argv=copy(argv),cwd=cwd},callback)
 end
@@ -739,10 +796,15 @@ function r.ui.statusline(text)
   assert(type(text)=="string","expected status text")
   resource("status",{text=text})
 end
-local function view(opts,position,token)
+local function view(opts,position,select_item)
   local lines=opts.lines
+  assert(type(opts.title or "")=="string" and type(opts.position or position)=="string","expected title and position strings")
+  for _,size in ipairs({opts.width or 70,opts.height or 50}) do
+    assert(math.type(size)=="integer" and size>=1 and size<=100,"expected 1..100 percent")
+  end
   assert(type(lines)=="table","expected lines")
   for _,line in ipairs(lines) do assert(type(line)=="string","expected a string") end
+  local token=select_item and listen(select_item)
   serial=serial+1
   local id=serial
   resource("view",{id=id,title=opts.title or "Esc to close",lines=copy(lines),token=token,
@@ -760,9 +822,9 @@ function r.ui.picker(opts,callback)
   assert(type(callback)=="function" and #opts.lines>0,"expected choices and callback")
   for _,line in ipairs(opts.lines) do assert(type(line)=="string","expected a string") end
   local items=copy(opts.lines)
-  return view(opts,"center",listen(function(data)
+  return view(opts,"center",function(data)
     if data.index then callback(items[data.index],data.index) end
-  end))
+  end)
 end
 
 function r.plugins.inspect()
@@ -849,7 +911,7 @@ function r.plugins.setup(specs,lock)
 end
 r.hooks.add("editor_exit","api.teardown",function()
   for name,entry in pairs(lifecycle) do
-    if entry.teardown then pcall(r._with_owner,name,invoke,entry.teardown) end
+    if entry.teardown then cleanup(name,entry.teardown) end
   end
 end)
 

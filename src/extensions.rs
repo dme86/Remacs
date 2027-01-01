@@ -9,6 +9,9 @@ use std::{
     thread,
 };
 
+const MAX_JOBS: usize = 64;
+const MAX_VIEWS: usize = 32;
+
 type Reply = Result<(i32, String, String), String>;
 struct Job {
     owner: String,
@@ -206,6 +209,86 @@ impl Resources {
 }
 
 impl Editor {
+    // Simulate predictable failures before retiring a working generation.
+    // Include actions already queued by successful siblings, in delivery order.
+    // This does not execute editor commands or launch any processes.
+    pub(super) fn preflight_lifecycle(&self, actions: Table) -> mlua::Result<()> {
+        let mut jobs: BTreeMap<_, _> = self
+            .extensions
+            .jobs
+            .iter()
+            .map(|(&id, job)| (id, job.owner.clone()))
+            .collect();
+        let mut views: BTreeMap<_, _> = self
+            .extensions
+            .views
+            .iter()
+            .map(|(&id, view)| (id, view.owner.clone()))
+            .collect();
+        for action in actions.sequence_values::<Table>() {
+            let action = action?;
+            let kind = action.get::<String>("kind")?;
+            let owner = || action.get::<String>("owner");
+            match kind.as_str() {
+                "release" | "clear" => {
+                    let who = owner()?;
+                    views.retain(|_, v| *v != who);
+                    if kind == "release" {
+                        jobs.retain(|_, v| *v != who);
+                    }
+                }
+                "job" => {
+                    jobs.insert(action.get::<u64>("token")?, owner()?);
+                    if jobs.len() > MAX_JOBS {
+                        return Err(mlua::Error::external("job limit reached"));
+                    }
+                }
+                "view" => {
+                    views.insert(action.get::<u64>("id")?, owner()?);
+                    if views.len() > MAX_VIEWS {
+                        return Err(mlua::Error::external("view limit reached"));
+                    }
+                }
+                "cancel" | "close_view" => {
+                    let (map, field) = if kind == "cancel" {
+                        (&mut jobs, "token")
+                    } else {
+                        (&mut views, "id")
+                    };
+                    let id = action.get::<u64>(field)?;
+                    if map.get(&id) == Some(&owner()?) {
+                        map.remove(&id);
+                    }
+                }
+                "switch" | "close" | "edit" | "cursor" | "set_lines" | "insert" | "gutter"
+                | "decorate" => {
+                    let id = action.get::<u64>("id")?;
+                    let index = self
+                        .buffer_ids
+                        .iter()
+                        .position(|v| *v == id)
+                        .ok_or_else(|| mlua::Error::external("buffer no longer exists"))?;
+                    if kind == "edit"
+                        && action.get::<u64>("revision")? != self.slot_doc(index).revision
+                    {
+                        return Err(mlua::Error::external(
+                            "buffer changed before transaction commit",
+                        ));
+                    }
+                }
+                "window" => {
+                    if let Some(id) = action.get::<Option<u64>>("id")? {
+                        if !self.windows.iter().any(|window| window.id == id) {
+                            return Err(mlua::Error::external("window no longer exists"));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn extension(&mut self, a: Table) -> mlua::Result<()> {
         let owner = a.get::<String>("owner")?;
         let kind = a.get::<String>("kind")?;
@@ -249,7 +332,7 @@ impl Editor {
             }
             "view" => {
                 let id = a.get::<u64>("id")?;
-                if self.extensions.views.len() >= 32 {
+                if self.extensions.views.len() >= MAX_VIEWS {
                     return Err(mlua::Error::external("view limit reached"));
                 }
 
@@ -283,7 +366,7 @@ impl Editor {
                 }
             }
             _ => {
-                if self.extensions.jobs.len() >= 64 {
+                if self.extensions.jobs.len() >= MAX_JOBS {
                     return Err(mlua::Error::external("job limit reached"));
                 }
                 let token = a.get::<u64>("token")?;
@@ -453,6 +536,208 @@ mod tests {
     fn eval(e: &mut Editor, script: &str) {
         e.with_lua(20, |lua| lua.eval(script)).unwrap();
         e.drain_lua_actions();
+    }
+
+    fn lifecycle_editor() -> Editor {
+        let mut e = Editor::new(Document::empty());
+        eval(
+            &mut e,
+            r#"
+          local v = vimacs
+          runs, retired = 0, {}
+          v.state.shared = {version=0}
+          package.preload.demo = function()
+            runs = runs+1
+            local version, shared, config = runs, v.state.shared, nil
+            return {
+              version=version,
+              setup=function(opts)
+                config=opts
+                config.version=version
+                shared.version=version
+                v.commands.add("version",function() last_command=config.version end)
+                v.hooks.add("probe","demo",function() last_hook=version end)
+                v.keymap.set("normal","f22","version")
+                v.ui.statusline("generation "..version)
+                v.async.timer(60000,function() error("unexpected timer") end)
+                if overflow then
+                  for i=1,33 do v.ui.popup{lines={"too many"}} end
+                end
+              end,
+              teardown=function()
+                table.insert(retired,{version,shared.version,require("demo").version})
+                -- Simulate destructive cleanup, including a captured table alias.
+                config.version=-1
+                shared.version=-1
+                v.state.shared=nil
+                v.commands.remove("version")
+                v.keymap.del("normal","f22")
+                v.hooks.remove("probe","demo")
+                package.loaded.demo=nil
+                v.ui.clear()
+                v.buffer.insert(nil,"teardown leaked")
+                v.async.schedule(function() error("teardown leaked") end)
+                if fail_teardown then error("cleanup error") end
+              end
+            }
+          end
+          v.plugins.setup({demo={}})
+        "#,
+        );
+        assert_eq!(e.extensions.jobs.len(), 1);
+        e
+    }
+
+    fn assert_live(e: &mut Editor, version: usize) {
+        eval(
+            e,
+            &format!(
+                r#"
+            assert(require("demo").version=={version})
+            assert(vimacs.state.shared.version=={version})
+            assert(vimacs.commands.run("version"))
+            vimacs.emit("probe")
+            assert(last_command=={version} and last_hook=={version})
+            assert(vimacs.keymap.list()["normal:f22"]=="demo")
+        "#
+            ),
+        );
+        assert_eq!(e.extensions.status(), format!("generation {version}"));
+        assert_eq!(e.extensions.jobs.len(), 1);
+        assert!(e.extensions.views.is_empty());
+        assert_eq!(e.doc.lsp_text(), "");
+    }
+
+    #[test]
+    fn retiring_generation_sees_its_state_and_cannot_mutate_replacement() {
+        let mut e = lifecycle_editor();
+        let old = *e.extensions.jobs.keys().next().unwrap();
+        eval(&mut e, "vimacs.plugins.reload('demo')");
+        eval(
+            &mut e,
+            "assert(#retired==1 and table.concat(retired[1],',')=='1,1,1')",
+        );
+        assert!(!e.extensions.jobs.contains_key(&old));
+        assert_live(&mut e, 2);
+    }
+
+    #[test]
+    fn teardown_error_does_not_poison_next_generation() {
+        let mut e = lifecycle_editor();
+        eval(&mut e, "fail_teardown=true; vimacs.plugins.reload('demo')");
+        assert!(e.message.contains("cleanup error"));
+        assert_live(&mut e, 2);
+        eval(&mut e, "fail_teardown=false; vimacs.plugins.reload('demo')");
+        assert_live(&mut e, 3);
+    }
+
+    #[test]
+    fn sibling_callback_failure_preserves_earlier_committed_actions() {
+        let mut e = lifecycle_editor();
+        eval(
+            &mut e,
+            r#"
+          vimacs.hooks.add("replace","reload",function() vimacs.plugins.reload("demo") end)
+          vimacs.commands.add("fail",function()
+            vimacs.buffer.insert(nil,"discard")
+            error("command failed")
+          end)
+        "#,
+        );
+        e.emit_lua("replace", |_| Ok(()));
+        e.lua_command("fail");
+        assert!(e.message.contains("command failed"));
+        assert_live(&mut e, 2);
+    }
+
+    #[test]
+    fn failed_outer_callback_restores_lifecycle_and_discards_release_and_jobs() {
+        let mut e = lifecycle_editor();
+        let generation = e.lua.generation();
+        let old = *e.extensions.jobs.keys().next().unwrap();
+        eval(
+            &mut e,
+            r#"
+          vimacs.commands.add("bad",function()
+            vimacs.plugins.reload("demo")
+            vimacs.buffer.insert(nil,"discard")
+            error("outer failure")
+          end)
+        "#,
+        );
+        let err = e.with_lua(20, |lua| lua.execute("bad", "")).unwrap_err();
+        assert!(err.to_string().contains("outer failure"));
+        assert!(e.lua.take_actions().unwrap().is_empty());
+        assert_eq!(e.lua.generation(), generation);
+        assert!(e.extensions.jobs.contains_key(&old));
+        eval(&mut e, "assert(#retired==1 and retired[1][1]==2)");
+        assert_live(&mut e, 1);
+
+        // A caught inner error rolls back only its own work.
+        eval(
+            &mut e,
+            r#"
+          vimacs.ui.statusline("outer")
+          assert(not pcall(vimacs.commands.run,"bad"))
+          vimacs.message("survived")
+        "#,
+        );
+        assert_eq!(e.message, "survived");
+        assert_eq!(e.extensions.jobs.len(), 1);
+        assert!(e.extensions.jobs.contains_key(&old));
+        assert_eq!(e.lua.generation(), generation);
+        assert!(e.extensions.status().contains("outer"));
+        eval(
+            &mut e,
+            "assert(#retired==2 and retired[2][1]==3 and require('demo').version==1)",
+        );
+    }
+
+    #[test]
+    fn over_limit_replacement_is_rejected_before_releasing_live_resources() {
+        let mut e = lifecycle_editor();
+        let old = *e.extensions.jobs.keys().next().unwrap();
+        let err = e
+            .with_lua(20, |lua| {
+                lua.eval("overflow=true; vimacs.plugins.reload('demo')")
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("view limit reached"));
+        assert!(e.lua.take_actions().unwrap().is_empty());
+        assert!(e.extensions.jobs.contains_key(&old));
+        assert_live(&mut e, 1);
+        eval(&mut e, "overflow=false; vimacs.plugins.reload('demo')");
+        assert_live(&mut e, 3);
+    }
+
+    #[test]
+    fn failing_lazy_command_can_be_retried_without_orphaned_resources() {
+        let mut e = Editor::new(Document::empty());
+        eval(
+            &mut e,
+            r#"
+          attempts=0
+          package.preload.lazy_test=function()
+            return {setup=function()
+              attempts=attempts+1
+              vimacs.ui.statusline("loaded")
+              vimacs.commands.add("activate",function()
+                if attempts==1 then error("retry") end
+                vimacs.message("activated")
+              end)
+            end}
+          end
+          vimacs.plugins.setup({lazy_test={command="activate"}})
+        "#,
+        );
+        eval(&mut e,"assert(not pcall(vimacs.commands.run,'activate')); assert(package.loaded.lazy_test==nil)");
+        assert!(e.extensions.status().is_empty());
+        eval(
+            &mut e,
+            "assert(vimacs.commands.run('activate') and attempts==2)",
+        );
+        assert_eq!(e.extensions.status(), "loaded");
+        assert_eq!(e.message, "activated");
     }
 
     #[test]

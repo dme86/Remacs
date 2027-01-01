@@ -57,9 +57,9 @@ Use `local ui = vimacs.ui`. All views accept a table with `lines` (array of stri
 | `ui.gutter(id, {{row=2, last=3, glyph="+", color="#88CC66"}})` | Marks an inclusive line range. Each glyph must occupy one cell. |
 | `ui.clear()` | Clears this owner's UI and diff subscription. |
 
-Each gutter or decoration call replaces that owner's entries for the buffer. Pass an empty array to clear them. One modal view can be visible at a time. Panels share the overlay renderer and do not resize splits. Native PTYs and LSP integration still use host adapters.
+Each gutter or decoration call replaces that owner's entries for the buffer. Pass an empty array to clear them. Panels share the overlay renderer and do not resize splits. Native PTYs and LSP integration still use host adapters.
 
-[GitSigns](../plugins/gitsigns.lua) is a working example. `vimacs.diff.watch("index")` or `"head"` selects one shared Git baseline for visible files. A `diff` hook receives `id`, one-based hunk starts in `hunks` and `ranges` with `row`, `last` and `kind`. Subscribe to that event to reuse the existing comparison without starting another worker. Lua chooses glyphs, colors and navigation.
+[GitSigns](../plugins/gitsigns.lua) is a working example. A `diff` hook receives `id`, one-based hunk starts in `hunks` and `ranges` with `row`, `last` and `kind`. Lua chooses glyphs, colors and navigation. See [runtime behavior by version](#runtime-behavior-by-version) for overlay ownership and diff subscriptions.
 
 ## Run work outside the editor
 
@@ -73,7 +73,7 @@ vimacs.commands.add("branch", function()
 end)
 ```
 
-`run(argv, callback, cwd?)` starts a program directly in the project root unless you supply a directory. Each stream retains up to 1 MiB. `timer(ms, fn)` runs once, `schedule(fn)` runs on a later event-loop turn and `watch(path, fn)` polls size and modification time every 250 ms, including creation and removal. All return a token. Call `vimacs.async.cancel(token)` from the same owner. Up to 64 jobs can be live. Cancellation targets the direct child. Keep callbacks short and recheck buffer revisions before applying delayed results.
+`run(argv, callback, cwd?)` starts a program directly in the project root unless you supply a directory. Each stream retains up to 1 MiB. `timer(ms, fn)` runs once, `schedule(fn)` runs on a later event-loop turn and `watch(path, fn)` polls size and modification time every 250 ms, including creation and removal. All return a token. Call `vimacs.async.cancel(token)` from the same owner. Up to 64 jobs can be live. See [cancellation by version](#runtime-behavior-by-version). Keep callbacks short and recheck buffer revisions before applying delayed results.
 
 ## Modules, lazy setup and teardown
 
@@ -100,11 +100,17 @@ vimacs.plugins.setup({
 })
 ```
 
-The first `:review` loads the module. Omit `command` for eager loading. List required module names in `dependencies` and include each in the same specification. Cycles, missing dependencies and incompatible API declarations fail before setup. Use `:reload review` to replace the module. A successful replacement releases the previous owner's jobs and UI and calls the former teardown. Failed loads restore registrations and pending actions. Teardown runs again for active modules on exit. External side effects and arbitrary Lua globals cannot be rolled back.
+The first `:review` loads the module. Omit `command` for eager loading. List required module names in `dependencies` and include each in the same specification. Cycles, missing dependencies and incompatible API declarations fail before setup. Use `:reload review` to replace the module. See [reload and rollback](lua-api.md#reload-and-rollback) for cleanup order and failure handling.
 
-## Changes on main after v0.3.0
+## Runtime behavior by version
 
-These additions are available in builds from main. Feature-test `vimacs.buffer.edit_range` and `vimacs.ui.close` when supporting v0.3.0.
+| Capability | v0.3.0 release | Current main |
+| --- | --- | --- |
+| Process cancellation | Stops the direct child. | Stops the running job’s Unix process group. Descendants that explicitly leave the group may survive. The worker drains both streams and editor shutdown waits for worker cleanup. |
+| Overlays | One modal view at a time. | Up to 32 simultaneous overlays across all plugins. Each constructor returns a stable ID. The newest view takes input. Use `vimacs.ui.close(id)` to dismiss your own view and return to the previous one. |
+| Git comparisons | One shared baseline. | `vimacs.diff.watch("index")` or `vimacs.diff.watch("head")` selects a baseline per owner. Owners using the same baseline share work. Passive hooks can check `event.base` to distinguish streams. Clearing one owner's UI leaves other subscriptions intact. |
+
+Feature-test `vimacs.buffer.edit_range` and `vimacs.ui.close` when supporting v0.3.0.
 
 ### Edit part of a document
 
@@ -117,18 +123,6 @@ end)
 ```
 
 The bounds are one-based and inclusive. Here `d.lines[1]` represents document line 10. Cursor coordinates remain document-relative. Assign an empty array to delete the selected lines. Only the requested lines travel to Lua and only that range is spliced back. Undo still stores a full document snapshot. A stale revision rejects the edit.
-
-### Manage independent views and comparisons
-
-All four view constructors now return a stable ID. A plugin can open multiple views and dismiss its own with `vimacs.ui.close(id)`. The newest view handles input. Closing it restores the previous one. There is a limit of 32 simultaneous overlays. Panels remain overlays.
-
-Each owner can independently select `index` or `head`. Owners with the same baseline share the comparison worker. Check `event.base` in a passive diff hook to tell the two streams apart. Clearing one owner's UI leaves other subscriptions intact.
-
-### Understand cleanup boundaries
-
-Setup failure runs cleanup for attempted modules in reverse order. Previous instances remain active until the outer load commits. On failure the host restores registrations, queued actions and plain tables reachable from `vimacs.state`, preserving shared references and cycles. Globals, metatables, userdata, external I/O and host actions that have already committed are outside this guarantee. A host failure is reported separately.
-
-Cancelling a running process or unloading its owner stops the job's Unix process group. Descendants that explicitly leave that group can survive. The worker drains both streams without separate reader threads. Editor shutdown waits for worker cleanup.
 
 ## Pin managed Git plugins
 

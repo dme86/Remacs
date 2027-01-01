@@ -110,7 +110,7 @@ impl Editor {
             }) {
                 Ok(()) => self.drain_lua_actions(),
                 Err(error) => {
-                    let _ = self.lua.take_actions();
+                    self.drain_lua_actions();
                     self.plugin_load_errors
                         .insert(plugin.name, clean_message(&error.to_string()));
                 }

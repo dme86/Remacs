@@ -1,4 +1,6 @@
 //! Vimacs: a minimal terminal editor with Vim-style modes and Doom-inspired leader keys.
+#[cfg(test)]
+mod benchmarks;
 mod bufferline;
 mod clipboard;
 mod code_tools;

@@ -186,11 +186,16 @@ impl Editor {
                     )
                 })?,
             )?;
+            api.set(
+                "_preflight",
+                scope.create_function(|_, actions: Table| self.preflight_lifecycle(actions))?,
+            )?;
             operation(&runtime)
         });
         // Do not leave an expired scoped callback reachable between dispatches.
         api.set("_get_lines", Value::Nil)?;
         api.set("_get_range", Value::Nil)?;
+        api.set("_preflight", Value::Nil)?;
         result
     }
 
@@ -215,7 +220,7 @@ impl Editor {
                 handled
             }
             Err(error) => {
-                let _ = self.lua.take_actions();
+                self.drain_lua_actions();
                 let _ = self.lua.cancel_keys();
                 self.count = None;
                 self.message = format!("Lua key error: {error}");
@@ -245,7 +250,7 @@ impl Editor {
             }
             Ok(false) => self.message = format!("Unknown command: {text}"),
             Err(error) => {
-                let _ = self.lua.take_actions();
+                self.drain_lua_actions();
                 self.message = format!("Lua error: {error}");
             }
         }
@@ -286,6 +291,8 @@ impl Editor {
         self.dismiss_completion();
     }
 
+    // Lua already rolls back to the failing callback's savepoint. Even on
+    // an error, deliver any earlier successful callbacks' remaining actions.
     pub(super) fn drain_lua_actions(&mut self) {
         let actions = match self.lua.take_actions() {
             Ok(actions) => actions,
@@ -1023,7 +1030,7 @@ impl Editor {
         match result {
             Ok(_) => self.drain_lua_actions(),
             Err(error) => {
-                let _ = self.lua.take_actions();
+                self.drain_lua_actions();
                 self.message = format!("Lua configuration ({config_name}): {error}");
             }
         }

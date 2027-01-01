@@ -252,6 +252,14 @@ impl LuaRuntime {
             runtime.load_config()
         })?;
         let vimacs = self.api()?;
+        let generation = self.generation.clone();
+        vimacs.set(
+            "_generation_committed",
+            self.lua.create_function(move |_, ()| {
+                generation.set(generation.get().wrapping_add(1));
+                Ok(())
+            })?,
+        )?;
         vimacs.set("_host_load", load)?;
         vimacs.set("_host_config", config)?;
         Ok(())
@@ -305,7 +313,6 @@ impl LuaRuntime {
         self.api()?
             .get::<Function>("_load_module")?
             .call::<mlua::Value>((name, reload))?;
-        self.generation.set(self.generation.get().wrapping_add(1));
         Ok(())
     }
 
@@ -316,7 +323,6 @@ impl LuaRuntime {
         self.api()?
             .get::<Function>("_load_file")?
             .call::<mlua::Value>((path.to_string_lossy().into_owned(), source))?;
-        self.generation.set(self.generation.get().wrapping_add(1));
         Ok(())
     }
 

@@ -12,6 +12,7 @@ help:
 	  'make upgrade    Upgrade the installed executable without compiling' \
 	  'make uninstall  Remove only the installed executable' \
 	  'make test       Run unit tests' \
+	  'make bench      Measure buffer, undo and plugin resource costs' \
 	  'make check      Run formatting, Clippy and tests' \
 	  'Use PREFIX=/usr/local or DESTDIR=/tmp/stage for packaging.'
 
@@ -62,3 +63,7 @@ check-update upgrade:
 .PHONY: parsers
 parsers:
 	python3 scripts/parsers.py $(LANGS)
+
+.PHONY: bench
+bench:
+	VIMACS_BENCH=1 ./dev test --locked --release --bin vimacs benchmarks::editor_costs -- --ignored --nocapture --test-threads=1

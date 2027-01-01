@@ -39,6 +39,20 @@ inspiration. Vimacs does not import MicroEmacs source code.
 
 MIT license.
 
+## Measure editor performance
+
+Run `make bench` on an idle machine. It uses the release profile and a temporary build directory. For repeated measurements with a warm Cargo cache, use the following command.
+
+```sh
+VIMACS_BENCH=1 cargo test --locked --release --bin vimacs benchmarks::editor_costs -- --ignored --nocapture --test-threads=1
+```
+
+The [benchmark](../src/benchmarks.rs) warms each case once and reports the median and minimum per operation across nine samples. Compare the same architecture, Rust toolchain and build profile. These are measurements without timing thresholds.
+
+- Buffers contain 10,000 or 100,000 lines of 64 ASCII characters. Compare a whole-buffer Lua draft with a one-line range edit. Both include callback dispatch, commit and undo capture.
+- Snapshot capture and drop are measured separately. The byte estimate includes line storage and vector headers, excluding allocator overhead.
+- Repeated picker creation and closing and timer scheduling and cancellation exercise the Lua queue and host. Timer timings measure dispatch, excluding final worker joins. The test checks that no views, jobs or temporary callback registrations remain.
+
 ## Build the handbook
 
 Edit the Markdown chapters in `docs/`. To add a chapter, link it from
