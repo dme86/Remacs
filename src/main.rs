@@ -497,18 +497,17 @@ impl Editor {
         let mut ended = Vec::new();
         for (kind, session) in &mut self.terminals {
             match session.poll() {
-                Ok(true) => ended.push(kind.clone()),
+                Ok(true) => ended.push((kind.clone(), format!("{kind} terminal exited"))),
                 Ok(false) => {}
                 Err(error) => {
-                    self.message = format!("Terminal process error: {error}");
-                    ended.push(kind.clone());
+                    ended.push((kind.clone(), format!("Terminal process error: {error}")));
                 }
             }
         }
-        for kind in ended {
+        for (kind, message) in ended {
             self.terminals.remove(&kind);
             let _ = self.with_lua(10, |_| self.toggleterm.exited(&kind));
-            self.message = format!("{kind} terminal exited");
+            self.message = message;
         }
     }
 
@@ -2412,6 +2411,7 @@ impl Editor {
             .retain(|name| !name.contains(char::is_whitespace) && !name.contains(char::is_control));
         names.extend(["lua", "luafile", "reload"].map(String::from));
         for (root, options) in [
+            ("terminal", "safe default top bottom left right float"),
             ("plugins", "add check install remove sync update"),
             ("gitsigns", "on off toggle index head refresh next prev"),
             ("numberstyle", "bold color reset"),

@@ -7,6 +7,7 @@ use std::{
     path::Path,
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
+    time::{Duration, Instant},
 };
 
 use crossterm::{
@@ -65,10 +66,51 @@ pub struct Session {
     pub parser: vt100::Parser,
     pub title: String,
     size: (u16, u16), // rows, columns
+    waiting: bool,
+    startup: Option<(Instant, std::path::PathBuf)>,
 }
 
 impl Session {
     pub fn spawn(command: &str, cwd: &Path, title: String, rect: Rect) -> io::Result<Self> {
+        match command {
+            "shell" => Self::preferred(std::env::var("SHELL").ok().as_deref(), cwd, title, rect),
+            "safe-shell" => Self::safe(cwd, rect, false),
+            binary => Self::launch(binary, cwd, title, rect, false, false),
+        }
+    }
+
+    fn preferred(shell: Option<&str>, cwd: &Path, title: String, rect: Rect) -> io::Result<Self> {
+        if let Some(binary) = shell.filter(|s| Path::new(s).is_absolute()) {
+            match Self::launch(binary, cwd, title, rect, true, false) {
+                Ok(session) => return Ok(session),
+                Err(error) if cwd.is_dir() => {
+                    return Self::safe(cwd, rect, true).map_err(|fallback| {
+                        io::Error::other(format!("{error}; /bin/sh: {fallback}"))
+                    })
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Self::safe(cwd, rect, true)
+    }
+
+    fn safe(cwd: &Path, rect: Rect, fallback: bool) -> io::Result<Self> {
+        let title = if fallback {
+            "Shell unavailable · fallback /bin/sh"
+        } else {
+            "Safe shell · /bin/sh"
+        };
+        Self::launch("/bin/sh", cwd, title.into(), rect, true, true)
+    }
+
+    fn launch(
+        binary: &str,
+        cwd: &Path,
+        title: String,
+        rect: Rect,
+        interactive: bool,
+        safe: bool,
+    ) -> io::Result<Self> {
         if !cwd.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -85,14 +127,20 @@ impl Session {
         let pair = native_pty_system()
             .openpty(size)
             .map_err(io::Error::other)?;
-        // No shell interpolation: the Lua plugin chooses one executable.
-        // The "shell" sentinel selects the user's preferred login shell.
-        let binary = if command == "shell" {
-            std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
-        } else {
-            command.to_owned()
-        };
         let mut builder = CommandBuilder::new(binary);
+        if interactive {
+            builder.arg("-i");
+            builder.env("SHELL", binary);
+            builder.env("PWD", cwd);
+            builder.env_remove("LINES");
+            builder.env_remove("COLUMNS");
+        }
+        if safe {
+            builder.env_remove("ENV");
+            builder.env_remove("BASH_ENV");
+            builder.env_remove("PROMPT_COMMAND");
+            builder.env("PS1", "vimacs $ ");
+        }
         builder.cwd(cwd);
         builder.env("TERM", "xterm-256color");
         builder.env("COLORTERM", "truecolor");
@@ -110,8 +158,14 @@ impl Session {
             .name("vimacs-toggleterm-pty".into())
             .spawn(move || {
                 let mut buf = [0u8; 8192];
-                while let Ok(n) = reader.read(&mut buf) {
-                    if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                loop {
+                    let n = match reader.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => n,
+                        Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    };
+                    if tx.send(buf[..n].to_vec()).is_err() {
                         break;
                     }
                 }
@@ -128,6 +182,8 @@ impl Session {
             ),
             title,
             size: (rows, cols),
+            waiting: interactive,
+            startup: (interactive && !safe).then(|| (Instant::now(), cwd.to_owned())),
         })
     }
 
@@ -156,16 +212,44 @@ impl Session {
     pub fn poll(&mut self) -> io::Result<bool> {
         for _ in 0..64 {
             match self.receiver.try_recv() {
-                Ok(bytes) => self.parser.process(&bytes),
+                Ok(bytes) => {
+                    self.parser.process(&bytes);
+                    if self.waiting && !self.parser.screen().contents().trim().is_empty() {
+                        self.waiting = false;
+                    }
+                }
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
-        Ok(self.child.try_wait()?.is_some())
+        // Never replace a live shell or replay typed commands. Retry only
+        // an early exit before any user input, once, in the same project.
+        if self
+            .startup
+            .as_ref()
+            .is_some_and(|(start, _)| start.elapsed() >= Duration::from_secs(3))
+        {
+            self.startup = None;
+        }
+        if self.child.try_wait()?.is_none() {
+            return Ok(false);
+        }
+        if let Some((_, cwd)) = self.startup.take() {
+            let rect = Rect {
+                x: 0,
+                y: 0,
+                width: self.size.1 + 2,
+                height: self.size.0 + 2,
+            };
+            *self = Self::safe(&cwd, rect, true)?;
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     pub fn input(&mut self, event: KeyEvent) -> io::Result<()> {
         let encoded = encode_key(event, self.parser.screen().application_cursor());
         if !encoded.is_empty() {
+            self.startup = None;
             self.writer.write_all(&encoded)?;
             self.writer.flush()?;
         }
@@ -173,6 +257,7 @@ impl Session {
     }
 
     pub fn paste(&mut self, text: &str) -> io::Result<()> {
+        self.startup = None;
         self.writer.write_all(text.as_bytes())?;
         self.writer.flush()
     }
@@ -310,6 +395,8 @@ impl PopupCache {
                 format!("╭{text}╮")
             } else if i == rect.height as usize - 1 {
                 format!("╰{}╯", "─".repeat(interior))
+            } else if i == 1 && session.waiting {
+                crate::fit_cells(" Starting shell…  Ctrl+T then :terminal safe", interior)
             } else {
                 content.get(i - 1).cloned().unwrap_or_default()
             };
@@ -399,6 +486,62 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn fallback_shell_is_interactive_and_runs_in_the_requested_project() {
+        let project = tempfile::tempdir().unwrap();
+        let cwd = project.path();
+        std::fs::write(cwd.join("project-marker"), "").unwrap();
+        let rect = popup_rect(100, 35).unwrap();
+        for shell in [
+            None,
+            Some(""),
+            Some("/missing/vimacs-shell"),
+            Some("/usr/bin/false"),
+        ] {
+            let mut session = Session::preferred(shell, cwd, "startup".into(), rect).unwrap();
+            let mut frame = Vec::new();
+            PopupCache::default()
+                .paint(&mut frame, rect, &session)
+                .unwrap();
+            assert!(String::from_utf8(frame).unwrap().contains("Starting shell"));
+            let wait = |session: &mut Session, text: &str| {
+                for _ in 0..250 {
+                    assert!(!session.poll().unwrap());
+                    if session.parser.screen().contents().contains(text) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                panic!("Missing {text} in {:?}", session.parser.screen().contents());
+            };
+            wait(&mut session, "vimacs $");
+            assert!(session.title.contains("fallback"));
+            session
+                .paste("test -t 0 && test -f project-marker && printf 'READY_%s\\n' HERE\r")
+                .unwrap();
+            wait(&mut session, "READY_HERE");
+        }
+        assert!(Session::preferred(None, &cwd.join("absent"), "test".into(), rect).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn explicit_shell_exit_does_not_restart_the_session() {
+        let rect = popup_rect(100, 35).unwrap();
+        let mut session =
+            Session::preferred(Some("/bin/sh"), &std::env::temp_dir(), "test".into(), rect)
+                .unwrap();
+        session.paste("exit\r").unwrap();
+        for _ in 0..200 {
+            if session.poll().unwrap() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("exit did not end the session");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn real_pty_is_interactive_and_popup_repaints_only_changed_rows() {
         let cwd = std::env::temp_dir();
         let rect = popup_rect(100, 35).unwrap();
@@ -409,7 +552,7 @@ mod tests {
         // output. This catches broken pipe setup and reader-thread wiring.
         session
             .writer
-            .write_all(b"printf PTY_IS_WORKING\r")
+            .write_all(b"printf 'PTY_%s\\n' IS_WORKING\r")
             .unwrap();
         session.writer.flush().unwrap();
         let mut found = false;

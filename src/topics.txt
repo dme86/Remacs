@@ -38,6 +38,7 @@ Ctrl+N toggles the file tree. Use v or s there to split, / to search.
 Terminal
 Ctrl+T or SPC t toggles the project shell. SPC g opens LazyGit.
 Toggle the shell again to return to the editor without exiting the shell.
+If startup hangs, hide it and run :terminal safe for plain /bin/sh. Use :terminal default to switch back.
 
 Git signs
 :gitsigns next and :gitsigns prev move between changes.

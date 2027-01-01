@@ -31,6 +31,20 @@ popup lines and restores the editor after the popup closes. The terminal
 is deliberately separate from Vimacs' file buffers and doesn't alter or
 automatically save modified documents. Restarting Vimacs ends its PTY sessions.
 
+## If the shell stays blank
+
+On main after v0.4.0, Vimacs starts the absolute path in `$SHELL` interactively.
+If it is missing, cannot start, or exits within three seconds before you
+type or paste, Vimacs tries `/bin/sh -i` once. The popup title identifies the fallback.
+A slow shell stays alive. Vimacs never replays input into another shell.
+
+If startup appears stuck, press **Ctrl+T** to hide the popup, then run
+**`:terminal safe`**. This opens a separate plain shell in the project
+directory with a `vimacs $` prompt and no user startup files. Ctrl+T now
+toggles this shell across projects. Hide it and use **`:terminal default`**
+to return to your usual shell. Both sessions retain their own state.
+Safe mode still uses your environment and permissions. It is not a sandbox.
+
 ## Drop-down layout and project sessions
 
 The shell opens at the top at 40% height. Try `:terminal bottom 35` or
@@ -40,6 +54,7 @@ add this to `init.lua`.
 
 ```lua
 require("vimacs.toggleterm").setup {
+  shell = "default", -- or "safe" for plain /bin/sh on main after v0.4.0
   position = "top", -- top, bottom, left, right, float
   height = 40,
   width = 100,

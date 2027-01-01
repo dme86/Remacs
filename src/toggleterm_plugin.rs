@@ -118,6 +118,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn safe_shell_and_user_shell_resume_separately() {
+        let cwd = std::env::current_dir().unwrap();
+        let runtime = LuaRuntime::new(&cwd).unwrap();
+        let plugin = ToggleTermPlugin::new(runtime.clone()).unwrap();
+        plugin.toggle("shell", &cwd).unwrap();
+        plugin.hide().unwrap();
+        runtime
+            .eval("require('vimacs.toggleterm').setup{shell='safe'}")
+            .unwrap();
+        assert!(
+            matches!(plugin.toggle("shell",&cwd).unwrap(),Action::Open{command,..} if command=="safe-shell")
+        );
+        plugin.hide().unwrap();
+        assert!(
+            matches!(plugin.toggle("shell",&cwd).unwrap(),Action::Show{kind} if kind=="safe_shell")
+        );
+        plugin.hide().unwrap();
+        runtime
+            .eval("require('vimacs.toggleterm').setup{shell='default'}")
+            .unwrap();
+        assert!(matches!(plugin.toggle("shell",&cwd).unwrap(),Action::Show{kind} if kind=="shell"));
+    }
+
+    #[test]
     fn layout_and_project_sessions_are_independent() {
         let first = std::env::current_dir().unwrap();
         let other = first.join("src");

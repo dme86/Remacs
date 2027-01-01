@@ -8,6 +8,7 @@ local state = vimacs.state.toggleterm or { sessions = {} }
 vimacs.state.toggleterm = state
 local sessions = state.sessions
 
+local shell_mode = "default"
 local layout = {position="top", height=40, width=100}
 function M.setup(opts)
   local pos = opts.position or layout.position
@@ -16,7 +17,10 @@ function M.setup(opts)
     assert(math.type(value)=="integer" and value>=1 and value<=100, "expected 1..100 percent")
     return value
   end
+  local shell = opts.shell or shell_mode
+  assert(shell == "default" or shell == "safe", "expected shell default or safe")
   layout = {position=pos, height=percent(opts.height or layout.height), width=percent(opts.width or layout.width)}
+  shell_mode = shell
 end
 
 function M.layout(key)
@@ -52,7 +56,8 @@ function M.active()
 end
 
 function M.toggle(kind, cwd)
-  local program = M.programs[kind]
+  if kind == "shell" and shell_mode == "safe" then kind = "safe_shell" end
+  local program = kind == "safe_shell" and { command = "safe-shell", title = "Safe shell" } or M.programs[kind]
   if not program then return { action = "error", message = "Unknown popup: " .. tostring(kind) } end
   local name = kind
   if sessions[name .. ":" .. cwd] or (sessions[name] and sessions[name].cwd ~= cwd) then
@@ -93,7 +98,9 @@ for kind in pairs(M.programs) do
   vimacs.commands.add(kind, function() vimacs.core("terminal", { kind = kind }) end)
 end
 vimacs.commands.add("terminal", function(args)
-  if args ~= "" then
+  if args == "safe" or args == "default" then
+    M.setup{shell=args}
+  elseif args ~= "" then
     local pos,h,w = args:match("^(%a+)%s*(%d*)%s*(%d*)$")
     assert(pos,"terminal [top|bottom|float|left|right] [height] [width]")
     M.setup{position=pos,height=tonumber(h),width=tonumber(w)}

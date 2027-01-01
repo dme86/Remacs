@@ -28,6 +28,8 @@ pub(super) fn hint(name: &str) -> String {
         "diagnostics" => "List errors and warnings",
         "signature" => "Show function parameters",
         "terminal" => "Toggle project shell",
+        "terminal safe" => "Open plain /bin/sh without user startup files",
+        "terminal default" => "Return to preferred shell",
         "leader" => "Show or change the leader key",
         "winmod" => "Set the window modifier",
         "bufferline" => "Toggle the open file strip",
