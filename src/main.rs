@@ -22,6 +22,7 @@ mod jumps;
 mod lsp;
 mod lsp_plugin;
 mod lua_runtime;
+mod manual;
 mod markdown;
 mod mason;
 mod mason_plugin;
@@ -211,6 +212,7 @@ struct StoredBuffer {
 
 #[derive(Default)]
 struct BufferPicker {
+    manual: Option<manual::Manual>,
     panel: Option<code_tools::Panel>,
     diagnostics: bool,
     query: String,
@@ -1483,6 +1485,7 @@ impl Editor {
             .min(self.slots.len().saturating_sub(1));
         self.buffer_picker = Some(BufferPicker {
             panel: None,
+            manual: None,
             diagnostics: false,
             query: String::new(),
             selected,
@@ -1565,6 +1568,14 @@ impl Editor {
 
     fn buffer_picker_view(&self) -> Option<FinderView> {
         let picker = self.buffer_picker.as_ref()?;
+        if let Some(book) = &picker.manual {
+            let (cols, rows) = self.screen.size.unwrap_or((80, 24));
+            let width = self
+                .popups
+                .finder_rect(cols, rows.saturating_sub(2) as usize)
+                .map_or(60, |r| r.width);
+            return Some(book.view(picker, width));
+        }
         let entries = self.picker_candidates(picker);
         let total_matches = entries.len();
         let selected = picker.selected.min(entries.len().saturating_sub(1)) + 1;
@@ -1578,6 +1589,9 @@ impl Editor {
     }
 
     fn buffer_picker_key(&mut self, key: KeyEvent) {
+        if self.manual_key(key) {
+            return;
+        }
         let Some(picker) = self.buffer_picker.as_ref() else {
             return;
         };
@@ -1614,8 +1628,13 @@ impl Editor {
                 }
             }
         }
-        let entries = self.picker_candidates(picker);
-        let count = entries.len();
+        // Only forward navigation needs a bound. Typing filters on the next draw.
+        let count = if matches!(key.code, KeyCode::PageDown | KeyCode::Down | KeyCode::Tab) {
+            self.buffer_picker_view()
+                .map_or(0, |view| view.total_matches)
+        } else {
+            0
+        };
         match key.code {
             KeyCode::Esc => {
                 if panel.is_some() {
@@ -1625,6 +1644,8 @@ impl Editor {
             }
             KeyCode::Enter => {
                 let diagnostics = picker.diagnostics;
+                let entries = self.picker_candidates(picker);
+                let count = entries.len();
                 let index = entries
                     .get(picker.selected.min(count.saturating_sub(1)))
                     .map(|(index, _)| *index);
@@ -1646,7 +1667,14 @@ impl Editor {
                 let step = self
                     .screen
                     .size
-                    .and_then(|(cols, rows)| finder_rect_for(cols, rows.saturating_sub(2) as usize))
+                    .and_then(|(cols, rows)| {
+                        let height = rows.saturating_sub(2) as usize;
+                        if picker.manual.is_some() {
+                            self.popups.finder_rect(cols, height)
+                        } else {
+                            finder_rect_for(cols, height)
+                        }
+                    })
                     .map_or(5, |r| r.height.saturating_sub(5));
                 if let Some(picker) = &mut self.buffer_picker {
                     picker.selected = if key.code == KeyCode::PageUp {
@@ -3090,7 +3118,14 @@ impl Editor {
             }
             None => None,
         };
-        let buffer_view = self.buffer_picker_view();
+        let manual_rect = self.popups.finder_rect(cols, height);
+        let buffer_view = match &self.buffer_picker {
+            Some(picker) if picker.manual.is_some() => picker
+                .manual
+                .as_ref()
+                .map(|book| book.view(picker, manual_rect.map_or(60, |r| r.width))),
+            _ => self.buffer_picker_view(),
+        };
         let tools = self
             .buffer_picker
             .as_ref()
@@ -3100,7 +3135,13 @@ impl Editor {
         let mason_view = self.mason_view();
         let plugin_view = self.plugin_view();
         let hover_view = self.hover_view();
-        let finder_rect = if buffer_view.is_some()
+        let finder_rect = if self
+            .buffer_picker
+            .as_ref()
+            .is_some_and(|p| p.manual.is_some())
+        {
+            manual_rect
+        } else if buffer_view.is_some()
             || mason_view.is_some()
             || plugin_view.is_some()
             || hover_view.is_some()
@@ -3651,6 +3692,7 @@ impl Editor {
         if show_buffers {
             self.paint_bufferline(output, width, rows - 1)?;
         }
+        let manual = self.buffer_picker.as_ref().and_then(|p| p.manual.as_ref());
         let rows = physical_rows;
         if rows >= 1 {
             let message = match &self.prompt {
@@ -3667,6 +3709,9 @@ impl Editor {
                 None if tools.is_some() && finder_rect.is_none() => "Enlarge terminal to review · Esc cancel".into(),
                 None if tools.is_some() => tools.as_ref().unwrap().1.clone(),
                 None if picking_diagnostics => "DIAGNOSTICS  Type to filter · ↑↓ Choose · Enter Jump · Esc Cancel".into(),
+                None if manual.is_some() && finder_rect.is_none() => "Enlarge terminal for help · Esc back".into(),
+                None if manual.is_some_and(|m|m.reading()) => "HELP  Type to search · ↑↓ Scroll · Ctrl+U Clear · Esc Back · Ctrl+G Close".into(),
+                None if manual.is_some() => "HELP  Type to filter · ↑↓ Choose · Enter Read · Ctrl+U Clear · Esc Close".into(),
                 None if self.buffer_picker.is_some() =>
                     "BUFFERS  Type to filter · ↑↓ Choose · Enter Switch · Esc Cancel".into(),
                 None if self.completion_menu.is_some() => {
@@ -3767,6 +3812,10 @@ impl Editor {
                 self.screen
                     .finder
                     .paint(output, rect, finder, PickerKind::Hover)?;
+            } else if let (Some(book), Some(finder)) = (manual, buffer_view.as_ref()) {
+                self.screen
+                    .finder
+                    .paint_manual(output, rect, finder, book, self.popups.preview)?;
             } else if let Some(finder) = buffer_view.as_ref() {
                 self.screen.finder.paint(
                     output,
@@ -3832,20 +3881,28 @@ impl Editor {
                     .or(buffer_view.as_ref())
                     .or_else(|| tree_view.as_ref().and_then(|view| view.finder.as_ref()))
                     .map_or("", |finder| finder.query.as_str());
-                let (x, y) = tree_view
-                    .as_ref()
-                    .and_then(|v| v.finder.as_ref())
-                    .filter(|_| {
-                        self.popups.preview
-                            && buffer_view.is_none()
-                            && plugin_view.is_none()
-                            && mason_view.is_none()
-                            && hover_view.is_none()
-                    })
-                    .map_or_else(
-                        || finder_cursor(rect, query),
-                        |f| finder_ui::file_cursor(rect, f),
-                    );
+                let (x, y) = if let (Some(book), Some(view)) = (manual, buffer_view.as_ref()) {
+                    if !book.reading() && self.popups.preview {
+                        finder_ui::file_cursor(rect, view)
+                    } else {
+                        finder_cursor(rect, query)
+                    }
+                } else {
+                    tree_view
+                        .as_ref()
+                        .and_then(|v| v.finder.as_ref())
+                        .filter(|_| {
+                            self.popups.preview
+                                && buffer_view.is_none()
+                                && plugin_view.is_none()
+                                && mason_view.is_none()
+                                && hover_view.is_none()
+                        })
+                        .map_or_else(
+                            || finder_cursor(rect, query),
+                            |f| finder_ui::file_cursor(rect, f),
+                        )
+                };
                 (x as usize, y)
             }
             None if sidebar_width > 0 && self.tree.as_ref().is_some_and(|tree| tree.focused) => (
@@ -6382,6 +6439,7 @@ mod tests {
         let mut editor = Editor::new(Document::empty());
         editor.buffer_picker = Some(BufferPicker {
             panel: None,
+            manual: None,
             diagnostics: false,
             query: "a".into(),
             selected: 4,

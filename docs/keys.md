@@ -2,6 +2,23 @@
 
 Use **F1** to see actions for your current position. Start with the [first file tutorial](first-file.md) if you are new to modes.
 
+## Search offline help
+
+On main after v0.4.0, type **`:help split`** and press Enter. The picker
+shows topics, shortcuts and registered commands. **`:h wndw`** finds Window
+by matching letters in order. **`:help`** starts with all topics.
+Wide windows show a preview when finder previews are enabled.
+
+- Type to filter. Use **↑ / ↓** or **Tab / Shift+Tab** to select a result.
+- **Enter** or **→** opens the topic. Reading a command never runs it.
+- Type to filter lines inside the article. **Ctrl+U** clears the search.
+- Use **PageUp / PageDown** to scroll. **←** or **Esc** returns to the
+  previous results. **Esc** in the list or **Ctrl+G** anywhere closes help.
+
+The shortcut table shows defaults with your current leader. Command entries
+include an active normal-mode shortcut when available. For actions specific
+to the code under your cursor use **F1** or **Leader ?**.
+
 ## Quick reference
 
 Vimacs starts in **NORMAL** mode. Press **`i`** to enter **INSERT** mode and
@@ -30,7 +47,7 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Select function (Tree-sitter) | **`vaf`** or **`SPC v f`** |
 | Diagnostics list / current line | **`SPC l d`** or **`:diagnostics`** / **`gl`** |
 | Next / previous diagnostic | **`]d`** / **`[d`** |
-| Context help and searchable actions | **F1**, **`SPC ?`** or **`:help`** |
+| Context help and searchable actions | **F1**, **`SPC ?`** or **`:context_help`** |
 | Find references / go to implementation | **`gr`** / **`gi`** |
 | Peek at definition | **`gD`** (uppercase D) |
 | Rename symbol / code actions | **`SPC c r`** / **`SPC c a`** |

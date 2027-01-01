@@ -119,6 +119,7 @@ pub fn search_cursor(rect: Rect, query: &str) -> (u16, u16) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickerKind {
     Tools(&'static str, bool),
+    Manual(bool),
     Files,
     Buffers,
     Diagnostics,
@@ -191,7 +192,6 @@ impl Cache {
         let Some(left) = file_split(rect).filter(|_| preview) else {
             return self.paint(output, rect, finder, PickerKind::Files);
         };
-        let right = rect.width - left;
         let key = finder
             .selected
             .checked_sub(1)
@@ -200,10 +200,41 @@ impl Cache {
             self.preview = key.map(|name| {
                 (
                     name.clone(),
-                    crate::file_preview::lines(root, name, right - 4, rect.height - 2),
+                    crate::file_preview::lines(root, name, rect.width - left - 4, rect.height - 2),
                 )
             });
         }
+        self.paint_columns(output, rect, finder, left, None)
+    }
+
+    pub fn paint_manual(
+        &mut self,
+        output: &mut impl Write,
+        rect: Rect,
+        finder: &FinderView,
+        book: &crate::manual::Manual,
+        preview: bool,
+    ) -> io::Result<()> {
+        let Some(left) = file_split(rect).filter(|_| preview && !book.reading()) else {
+            return self.paint(output, rect, finder, PickerKind::Manual(book.reading()));
+        };
+        let lines = finder
+            .matches
+            .get(finder.selected.saturating_sub(1))
+            .map(|title| book.preview(title, rect.width - left - 4))
+            .unwrap_or_default();
+        self.paint_columns(output, rect, finder, left, Some(&lines))
+    }
+
+    fn paint_columns(
+        &mut self,
+        output: &mut impl Write,
+        rect: Rect,
+        finder: &FinderView,
+        left: usize,
+        help: Option<&[String]>,
+    ) -> io::Result<()> {
+        let right = rect.width - left;
         self.painted.resize_with(rect.height, || None);
         let capacity = rect.height - 5;
         let start = finder
@@ -217,11 +248,31 @@ impl Cache {
         let bottom = |w: usize| format!("╰{}╯", "─".repeat(w - 2));
         for (row, painted) in self.painted.iter_mut().enumerate() {
             let (mut line, style) = if row == 0 {
-                (border("FIND FILES · Results", left), Style::Border)
+                (
+                    border(
+                        if help.is_some() {
+                            "HELP · Topics"
+                        } else {
+                            "FIND FILES · Results"
+                        },
+                        left,
+                    ),
+                    Style::Border,
+                )
             } else if row == rect.height - 4 || row == rect.height - 1 {
                 (bottom(left), Style::Border)
             } else if row == rect.height - 3 {
-                (border("Search files", left), Style::Border)
+                (
+                    border(
+                        if help.is_some() {
+                            "Search help"
+                        } else {
+                            "Search files"
+                        },
+                        left,
+                    ),
+                    Style::Border,
+                )
             } else if row == rect.height - 2 {
                 let total = format!(" {} / {} ", finder.total_matches, finder.scanned);
                 let width = left - 6 - total.len();
@@ -241,12 +292,16 @@ impl Cache {
                 let i = start + row - top;
                 let active = i + 1 == finder.selected;
                 let name = &finder.matches[i];
-                let kind = match name.rsplit('.').next().unwrap_or("") {
-                    "rs" | "lua" | "go" | "py" | "js" | "ts" => "<>",
-                    "md" | "txt" => "¶ ",
-                    "toml" | "json" | "yaml" | "yml" => "{}",
-                    "png" | "jpg" | "svg" => "▧ ",
-                    _ => "· ",
+                let kind = if help.is_some() {
+                    "? "
+                } else {
+                    match name.rsplit('.').next().unwrap_or("") {
+                        "rs" | "lua" | "go" | "py" | "js" | "ts" => "<>",
+                        "md" | "txt" => "¶ ",
+                        "toml" | "json" | "yaml" | "yml" => "{}",
+                        "png" | "jpg" | "svg" => "▧ ",
+                        _ => "· ",
+                    }
                 };
                 let safe: String = name
                     .chars()
@@ -292,7 +347,14 @@ impl Cache {
                 SetForegroundColor(BORDER_FG)
             )?;
             if row == 0 {
-                line = border("File Preview", right);
+                line = border(
+                    if help.is_some() {
+                        "Enter to read"
+                    } else {
+                        "File Preview"
+                    },
+                    right,
+                );
             } else if row == rect.height - 1 {
                 line = bottom(right);
             } else {
@@ -300,10 +362,9 @@ impl Cache {
             }
             queue!(rendered, Print(line))?;
             if row > 0 && row < rect.height - 1 {
-                if let Some(text) = self
-                    .preview
-                    .as_ref()
-                    .and_then(|(_, lines)| lines.get(row - 1))
+                if let Some(text) = help
+                    .or_else(|| self.preview.as_ref().map(|(_, lines)| lines.as_slice()))
+                    .and_then(|lines| lines.get(row - 1))
                 {
                     queue!(
                         rendered,
@@ -347,6 +408,8 @@ impl Cache {
             let (line, style) = if row == 0 {
                 let custom;
                 let title = match kind {
+                    PickerKind::Manual(true) => "─ HELP · Read ",
+                    PickerKind::Manual(false) => "─ HELP · Topics ",
                     PickerKind::Tools(name, _) => {
                         custom = format!("─ {name} ");
                         &custom as &str
@@ -381,6 +444,8 @@ impl Cache {
                 (format!("├{}┤", "─".repeat(interior)), Style::Border)
             } else if row == rect.height - 2 {
                 let label = match kind {
+                    PickerKind::Manual(true) => format!("  {}/{} · Esc back · Ctrl+G close",selected.min(finder.total_matches),finder.total_matches),
+                    PickerKind::Manual(false) => format!("  {} topics · Enter read · Esc close",finder.total_matches),
                     PickerKind::Tools(_, true) => "  Ctrl+Y apply all · Esc cancel".into(),
                     PickerKind::Tools(_, false) => format!(
                         "  {} results · ↑↓ choose · Enter open · Esc cancel",
@@ -421,7 +486,9 @@ impl Cache {
                     Some(path) => format!("  {} {path}", if is_selected { '>' } else { ' ' }),
                     None if row == 3 && finder.matches.is_empty() && finder.query.is_empty() => {
                         match kind {
-                            PickerKind::Tools(_, _) => "  No matches".to_string(),
+                            PickerKind::Manual(_) | PickerKind::Tools(_, _) => {
+                                "  No matches".to_string()
+                            }
                             PickerKind::Files => "  No project files found".to_string(),
                             PickerKind::Diagnostics => "  No matching diagnostics".to_string(),
                             PickerKind::Buffers => "  No open buffers".to_string(),

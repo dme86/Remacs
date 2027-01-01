@@ -48,7 +48,7 @@ blocking the editor. `gd` works across files and reuses already-open buffers.
 ### What can I do here?
 
 Place the cursor on a call and press **F1** in Normal mode. If your terminal
-uses F1 for something else, try **`SPC ?`** or **`:help`**. Type part of a
+uses F1 for something else, try **`SPC ?`** or **`:context_help`**. Type part of a
 command description to narrow the list, use **↑/↓** to select an action,
 then press **Enter** to run it. **Esc** returns to the editor.
 

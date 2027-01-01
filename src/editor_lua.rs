@@ -627,6 +627,7 @@ impl Editor {
             "signature" => {
                 self.signature_action(&args.get::<Option<String>>("args")?.unwrap_or_default())
             }
+            "manual" => self.open_manual(&args.get::<String>("query")?),
             "context_help" => self.context_help(),
 
             "numberstyle" => self.number_style_command(&args.get::<String>("args")?),

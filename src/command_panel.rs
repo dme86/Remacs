@@ -1,9 +1,10 @@
 //! Ranked command hints. Matching never changes the literal command line.
 use super::*;
 
-fn hint(name: &str) -> String {
+pub(super) fn hint(name: &str) -> String {
     let description = match name {
-        "help" => "Show actions for the cursor",
+        "help" | "h" => "Search offline help · TOPIC",
+        "context_help" => "Show actions for the cursor",
         "plugins" => "Browse bundled and Git plugins",
         "plugins add" => "Install a trusted plugin · NAME REPO",
         "plugins check" => "Check Git plugins for updates",
@@ -73,7 +74,7 @@ fn hint(name: &str) -> String {
 }
 
 // Exact names, then prefixes, then ordered matches ranked by skipped letters.
-fn rank(name: &str, query: &str) -> Option<(u8, usize)> {
+pub(super) fn rank(name: &str, query: &str) -> Option<(u8, usize)> {
     let lower = name.to_lowercase();
     if lower == query {
         return Some((0, 0));
@@ -178,13 +179,13 @@ mod tests {
         let key = |e: &mut Editor, code| e.key(KeyEvent::new(code, KeyModifiers::NONE), 16);
         key(&mut e, KeyCode::Char(':'));
         let panel = draw(&mut e);
-        assert!(panel.contains("Commands") && panel.contains("Show actions"));
+        assert!(panel.contains("Commands") && panel.contains("Search offline"));
         assert_eq!(panel.lines().last().map(str::trim_end), Some(":"));
         for c in "plg".chars() {
             key(&mut e, KeyCode::Char(c));
         }
         let single = draw(&mut e);
-        assert!(single.contains(":plugins") && !single.contains("Show actions"));
+        assert!(single.contains(":plugins") && !single.contains("Search offline"));
         assert_eq!(single.lines().last().map(str::trim_end), Some(":plg"));
         key(&mut e, KeyCode::Tab);
         assert_eq!(

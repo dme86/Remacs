@@ -152,9 +152,14 @@ for _, mode in ipairs({ "normal", "visual", "insert" }) do
   end
 end
 
-command("help", "context_help")
-bind("normal", "f1", "help")
-bind("normal", "<leader> ?", "help")
+command("context_help")
+for _, name in ipairs({"help", "h"}) do
+  vimacs.commands.add(name, function(args)
+    vimacs.core("manual", { query = args })
+  end)
+end
+bind("normal", "f1", "context_help")
+bind("normal", "<leader> ?", "context_help")
 vimacs.commands.add("numberstyle", function(args)
   vimacs.core("numberstyle", { args = args })
 end)

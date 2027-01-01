@@ -1,0 +1,75 @@
+Getting started
+Press i to type and Esc to return to Normal mode.
+:w saves the current file. :q quits the editor.
+SPC f f searches files. Ctrl+P switches buffers.
+Try :help split or :help search. F1 shows actions for the cursor.
+
+Split
+:vsplit FILE opens a file to the right. :split FILE opens it below.
+Ctrl+W v or Ctrl+W s splits the current buffer.
+Tab changes windows when the tree is hidden. Ctrl+W w always cycles.
+Ctrl+W z or :zoom maximizes a split or restores its size.
+:w saves this buffer. :close closes just the window. :wq quits the editor.
+
+Window
+A window is a view into a buffer. Two windows can share edits and keep separate cursors.
+Ctrl+W h/j/k/l moves left, down, up or right.
+Ctrl+W > and Ctrl+W < change width. Ctrl+W + and Ctrl+W - change height.
+Ctrl+W = balances all splits.
+:zoom is temporary. :only closes the other windows.
+
+Zoom
+Ctrl+W z or SPC w z maximizes the active window. Repeat to restore the previous layout.
+:zoom does the same. Use Tab to switch while zoomed, or Ctrl+W w with the tree open.
+:only closes other windows and cannot restore the layout.
+
+Buffer
+A buffer holds a file in memory, including unsaved edits and undo history.
+Ctrl+P searches open buffers. SPC b l switches back.
+:bn and :bp cycle buffers. :bd closes a saved buffer.
+:wa saves all modified named buffers.
+
+Tree and file finder
+SPC f f opens the fuzzy finder. Type part of a path and press Enter.
+Ctrl+V opens a vertical split. Ctrl+S opens a horizontal split.
+Ctrl+N toggles the file tree. Use v or s there to split, / to search.
+:e path opens or creates a file by path.
+
+Terminal
+Ctrl+T or SPC t toggles the project shell. SPC g opens LazyGit.
+Toggle the shell again to return to the editor without exiting the shell.
+
+Git signs
+:gitsigns next and :gitsigns prev move between changes.
+:gitsigns index compares with staged content. :gitsigns head compares with the last commit.
+
+Search and replace
+/ searches forward and ? searches backward. Enter confirms.
+n repeats the search. N reverses direction.
+:s/old/new/g replaces matches on this line.
+:%s/old/new/g replaces matches throughout the buffer.
+
+Visual selection and clipboard
+v selects text. V selects whole lines. Move the cursor to extend the selection.
+y copies, d deletes, p pastes after the cursor. yy copies a line.
+:clipboard shows clipboard information.
+
+LSP and completion
+Use :mason to manage language servers. :diagnostics lists problems.
+On a function, press F1 for available actions or gd to jump to its definition.
+:signature shows function parameters. :popup configures suggestions.
+
+Plugins and Lua
+:plugins opens the plugin picker. :inspect shows registrations.
+:reload reloads configuration. :reload tree reloads the file tree.
+Use :help gitsigns or :help terminal to explore bundled tools.
+
+Markdown
+:md toggles the terminal preview. :md browser opens the live browser preview.
+:md images shows image settings.
+
+Help
+Type to filter topics. Up and Down select a result. Enter opens it.
+Type in a topic to filter its lines. Ctrl+U clears the search.
+Left or Esc goes back. Ctrl+G closes help from either view.
+F1 and SPC ? show actions for the cursor.
