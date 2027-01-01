@@ -22,43 +22,93 @@ impl Drop for Job {
     }
 }
 
-fn capture(mut pipe: impl io::Read) -> String {
-    let mut bytes = Vec::new();
-    let mut chunk = [0; 8192];
-    while let Ok(n) = pipe.read(&mut chunk) {
-        if n == 0 {
-            break;
+// Drain both pipes in the worker itself. A grandchild may inherit either
+// pipe, so a blocking read or join would prevent cancellation indefinitely.
+fn nonblocking(pipe: &impl std::os::fd::AsRawFd) -> io::Result<()> {
+    let fd = pipe.as_raw_fd();
+    // The Child owns this descriptor throughout both calls.
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        if flags < 0 || libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
+            return Err(io::Error::last_os_error());
         }
-        bytes.extend_from_slice(&chunk[..n.min(1048576 - bytes.len())]);
     }
-    String::from_utf8_lossy(&bytes).into_owned()
+    Ok(())
+}
+
+fn drain(pipe: &mut impl io::Read, bytes: &mut Vec<u8>) -> io::Result<(bool, bool)> {
+    let mut chunk = [0; 16384];
+    // Bound a turn even when the producer never stops writing.
+    for _ in 0..16 {
+        match pipe.read(&mut chunk) {
+            Ok(0) => return Ok((true, false)),
+            Ok(n) => bytes.extend_from_slice(&chunk[..n.min(1048576 - bytes.len())]),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok((false, false)),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok((false, true))
 }
 
 fn run(argv: Vec<String>, cwd: PathBuf, cancel: &Receiver<()>) -> Reply {
+    use std::os::unix::process::CommandExt;
+    if !matches!(cancel.try_recv(), Err(TryRecvError::Empty)) {
+        return Err("cancelled".into());
+    }
     let mut child = Command::new(&argv[0])
         .args(&argv[1..])
         .current_dir(cwd)
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
-    let out = thread::spawn(move || capture(stdout));
-    let err = thread::spawn(move || capture(stderr));
-    loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            return Ok((
-                status.code().unwrap_or(-1),
-                out.join().unwrap_or_default(),
-                err.join().unwrap_or_default(),
-            ));
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let result = (|| -> io::Result<_> {
+        nonblocking(&stdout)?;
+        nonblocking(&stderr)?;
+        loop {
+            let (done_out, busy_out) = drain(&mut stdout, &mut out)?;
+            let (done_err, busy_err) = drain(&mut stderr, &mut err)?;
+            // Keep the leader unreaped until EOF so its process group ID
+            // cannot be reused while a descendant holds a pipe open.
+            if done_out && done_err {
+                if let Some(status) = child.try_wait()? {
+                    return Ok(status);
+                }
+            }
+            let delay = if busy_out || busy_err {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(10)
+            };
+            if !matches!(
+                cancel.recv_timeout(delay),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
+                return Err(io::Error::other("cancelled"));
+            }
         }
-        if cancel.recv_timeout(Duration::from_millis(20)).is_ok() {
+    })();
+    match result {
+        Ok(status) => Ok((
+            status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out).into_owned(),
+            String::from_utf8_lossy(&err).into_owned(),
+        )),
+        Err(error) => {
+            // process_group(0) made this child leader of its own group.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
             let _ = child.kill();
             let _ = child.wait();
-            return Err("cancelled".into());
+            Err(error.to_string())
         }
     }
 }
@@ -69,7 +119,8 @@ pub(super) struct Resources {
     pub error: Option<String>,
     jobs: BTreeMap<u64, Job>,
     status: BTreeMap<String, String>,
-    view: Option<View>,
+    views: BTreeMap<u64, View>,
+    workers: Vec<thread::JoinHandle<()>>,
 }
 struct View {
     owner: String,
@@ -86,18 +137,31 @@ fn clean(s: String) -> String {
     s.chars().filter(|c| !c.is_control()).take(4096).collect()
 }
 
+impl Drop for Resources {
+    fn drop(&mut self) {
+        self.jobs.clear();
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
 impl Resources {
     pub fn pending(&self) -> bool {
         !self.jobs.is_empty()
     }
     pub fn visible(&self) -> bool {
-        self.view.is_some()
+        !self.views.is_empty()
     }
     pub fn status(&self) -> String {
         self.status.values().cloned().collect::<Vec<_>>().join(" ")
     }
     pub fn paint(&self, out: &mut impl Write, cols: u16, rows: u16) -> io::Result<()> {
-        let Some(v) = &self.view else { return Ok(()) };
+        for v in self.views.values() {
+            Self::paint_view(v, out, cols, rows)?;
+        }
+        Ok(())
+    }
+    fn paint_view(v: &View, out: &mut impl Write, cols: u16, rows: u16) -> io::Result<()> {
         let (w, h) = (cols as usize, rows.saturating_sub(2) as usize);
         if w < 4 || h < 2 {
             return Ok(());
@@ -151,13 +215,17 @@ impl Editor {
                     self.extensions.jobs.retain(|_, job| job.owner != owner);
                 }
                 self.extensions.status.remove(&owner);
-                if self
-                    .extensions
-                    .view
-                    .as_ref()
-                    .is_some_and(|v| v.owner == owner)
-                {
-                    self.extensions.view = None;
+                let before = self.extensions.views.len();
+                self.extensions.views.retain(|_, v| {
+                    if v.owner != owner {
+                        return true;
+                    }
+                    if let Some(token) = v.token {
+                        self.lua.forget_callback(token);
+                    }
+                    false
+                });
+                if self.extensions.views.len() != before {
                     self.screen.size = None;
                 }
                 self.gutter(a)?;
@@ -165,7 +233,26 @@ impl Editor {
             "status" => {
                 self.extensions.status.insert(owner, clean(a.get("text")?));
             }
+            "close_view" => {
+                let id = a.get::<u64>("id")?;
+                if self
+                    .extensions
+                    .views
+                    .get(&id)
+                    .is_some_and(|v| v.owner == owner)
+                {
+                    if let Some(token) = self.extensions.views.remove(&id).and_then(|v| v.token) {
+                        self.lua.forget_callback(token);
+                    }
+                    self.screen.size = None;
+                }
+            }
             "view" => {
+                let id = a.get::<u64>("id")?;
+                if self.extensions.views.len() >= 32 {
+                    return Err(mlua::Error::external("view limit reached"));
+                }
+
                 let lines = a
                     .get::<Vec<String>>("lines")?
                     .into_iter()
@@ -181,7 +268,7 @@ impl Editor {
                     token: a.get("token")?,
                     selected: 0,
                 };
-                self.extensions.view = Some(view);
+                self.extensions.views.insert(id, view);
                 self.screen.size = None;
             }
             "cancel" => {
@@ -210,29 +297,33 @@ impl Editor {
                 let delay = Duration::from_millis(a.get::<u64>("ms")?.clamp(1, 86400000));
                 let (tx, rx) = mpsc::sync_channel(1);
                 let (cancel, stop) = mpsc::channel();
-                thread::spawn(move || {
-                    if !argv.is_empty() {
-                        let _ = tx.send(run(argv, cwd, &stop));
-                        return;
-                    }
-                    let stamp = || {
-                        watch
-                            .as_ref()
-                            .and_then(|p| std::fs::metadata(p).ok())
-                            .map(|m| (m.len(), m.modified().ok()))
-                    };
-                    let mut before = stamp();
-                    while let Err(mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(delay) {
-                        let after = stamp();
-                        if !repeat || before != after {
-                            before = after;
-                            let _ = tx.try_send(Ok((0, String::new(), String::new())));
-                            if !repeat {
-                                break;
+                self.extensions.workers.retain(|w| !w.is_finished());
+                let worker = thread::Builder::new()
+                    .spawn(move || {
+                        if !argv.is_empty() {
+                            let _ = tx.send(run(argv, cwd, &stop));
+                            return;
+                        }
+                        let stamp = || {
+                            watch
+                                .as_ref()
+                                .and_then(|p| std::fs::metadata(p).ok())
+                                .map(|m| (m.len(), m.modified().ok()))
+                        };
+                        let mut before = stamp();
+                        while let Err(mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(delay) {
+                            let after = stamp();
+                            if !repeat || before != after {
+                                before = after;
+                                let _ = tx.try_send(Ok((0, String::new(), String::new())));
+                                if !repeat {
+                                    break;
+                                }
                             }
                         }
-                    }
-                });
+                    })
+                    .map_err(mlua::Error::external)?;
+                self.extensions.workers.push(worker);
                 self.extensions.jobs.insert(
                     token,
                     Job {
@@ -273,7 +364,7 @@ impl Editor {
     }
 
     pub(super) fn extension_key(&mut self, key: KeyEvent) -> bool {
-        let Some(v) = &mut self.extensions.view else {
+        let Some((&id, v)) = self.extensions.views.iter_mut().next_back() else {
             return false;
         };
         match key.code {
@@ -284,7 +375,7 @@ impl Editor {
             KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => {
                 let token = v.token;
                 let selected = v.selected;
-                self.extensions.view = None;
+                self.extensions.views.remove(&id);
                 self.screen.size = None;
                 if let Some(token) = token {
                     self.emit_lua(&format!("job-{token}"), |data| {
@@ -299,5 +390,152 @@ impl Editor {
             _ => {}
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_after_parent_exit_stops_descendant_holding_pipes() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().to_owned();
+        let (cancel, stop) = mpsc::channel();
+        let (done, result) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let reply = run(
+                vec![
+                    "sh".into(),
+                    "-c".into(),
+                    "(sleep 1; touch escaped) & echo ready > ready; exit 0".into(),
+                ],
+                cwd,
+                &stop,
+            );
+            done.send(reply).unwrap();
+        });
+        let start = Instant::now();
+        while !dir.path().join("ready").exists() {
+            assert!(start.elapsed() < Duration::from_secs(3));
+            thread::sleep(Duration::from_millis(10));
+        }
+        thread::sleep(Duration::from_millis(60));
+        cancel.send(()).unwrap();
+        assert_eq!(
+            result
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap_err(),
+            "cancelled"
+        );
+        worker.join().unwrap();
+        thread::sleep(Duration::from_millis(1050));
+        assert!(!dir.path().join("escaped").exists());
+    }
+
+    #[test]
+    fn drains_both_streams_even_after_output_cap() {
+        let (_cancel, stop) = mpsc::channel();
+        let (code, out, err) = run(
+            vec![
+                "sh".into(),
+                "-c".into(),
+                "head -c 1100000 /dev/zero; head -c 1100000 /dev/zero >&2".into(),
+            ],
+            std::env::temp_dir(),
+            &stop,
+        )
+        .unwrap();
+        assert_eq!((code, out.len(), err.len()), (0, 1048576, 1048576));
+    }
+
+    fn eval(e: &mut Editor, script: &str) {
+        e.with_lua(20, |lua| lua.eval(script)).unwrap();
+        e.drain_lua_actions();
+    }
+
+    #[test]
+    fn independent_view_owners_cannot_close_each_other() {
+        let mut e = Editor::new(Document::empty());
+        eval(
+            &mut e,
+            r#"
+          vimacs._with_owner("first",function()
+            first=vimacs.ui.picker({lines={"a"}},function() error("closed picker") end)
+          end)
+          vimacs._with_owner("second",function()
+            second=vimacs.ui.panel({lines={"b"}})
+            assert(first~=second)
+            vimacs.ui.close(first)
+          end)
+        "#,
+        );
+        assert_eq!(e.extensions.views.len(), 2);
+        eval(&mut e, "vimacs._with_owner('first',vimacs.ui.close,first)");
+        assert_eq!(e.extensions.views.len(), 1);
+        assert_eq!(e.extensions.views.values().next().unwrap().owner, "second");
+        eval(&mut e, "vimacs._with_owner('second',vimacs.ui.clear)");
+        assert!(!e.extensions.visible());
+    }
+
+    #[test]
+    fn failed_host_actions_report_limits_and_release_callbacks() {
+        let mut e = Editor::new(Document::empty());
+        e.extensions.headless = true;
+        eval(
+            &mut e,
+            "for i=1,65 do vimacs.async.timer(60000,function() end) end",
+        );
+        assert_eq!(e.extensions.jobs.len(), 64);
+        assert!(e.extensions.error.take().unwrap().contains("job limit"));
+        eval(
+            &mut e,
+            "assert(not vimacs.async.cancel(65)); for i=1,64 do assert(vimacs.async.cancel(i)) end",
+        );
+        assert!(e.extensions.jobs.is_empty());
+        eval(
+            &mut e,
+            "for i=1,33 do vimacs.ui.picker({lines={'a'}},function() end) end",
+        );
+        assert_eq!(e.extensions.views.len(), 32);
+        assert!(e.extensions.error.take().unwrap().contains("view limit"));
+        eval(&mut e, "vimacs.ui.clear()");
+        eval(
+            &mut e,
+            "for _,x in ipairs(vimacs.plugins.inspect()) do assert(not x.name:match('^job%-')) end",
+        );
+    }
+
+    #[test]
+    fn range_replacement_splices_only_selected_lines_and_rejects_stale_revisions() {
+        let mut e = Editor::new(Document::from_text("alpha\nbeta\ngamma"));
+        let untouched = e.doc.lines[0].as_ptr();
+        eval(
+            &mut e,
+            r#"
+            vimacs.buffer.edit_range(nil,2,2,function(d)
+              assert(#d.lines==1 and d.lines[1]=="beta")
+              d.lines={"one","two"}
+            end)
+        "#,
+        );
+        assert_eq!(e.doc.lsp_text(), "alpha\none\ntwo\ngamma");
+        assert_eq!(untouched, e.doc.lines[0].as_ptr());
+        assert_eq!(e.undo.len(), 1);
+        e.with_lua(10, |lua| {
+            lua.eval("vimacs.buffer.edit_range(nil,1,1,function(d) d.lines={} end)")
+        })
+        .unwrap();
+        e.doc.insert('!');
+        e.drain_lua_actions();
+        assert!(e.message.contains("buffer changed"));
+        assert_eq!(e.doc.lines.len(), 4);
+        eval(
+            &mut e,
+            "vimacs.buffer.edit_range(nil,1,4,function(d) d.lines={} end)",
+        );
+        assert_eq!(e.doc.lines.len(), 1);
+        assert!(e.doc.line().is_empty());
     }
 }

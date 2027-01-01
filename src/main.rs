@@ -4173,7 +4173,7 @@ fn main() -> io::Result<()> {
         }
         editor.emit_lua("editor_exit", |_| Ok(()));
         editor.drain_lua_actions();
-        if let Some(error) = editor.extensions.error {
+        if let Some(error) = editor.extensions.error.take() {
             return Err(io::Error::other(error));
         }
         return Ok(());

@@ -15,10 +15,25 @@ local function copy(t)
   return out
 end
 
-local resources, lifecycle, timings = {}, {}, {}
+local resources, lifecycle, timings, subscriptions = {}, {}, {}, {}
 local function queue(action)
   if #actions >= 4096 then error("Lua action queue limit exceeded") end
   actions[#actions + 1] = action
+end
+
+-- A failed callback also discards its pending callback handles.
+local function discard(checkpoint)
+  for i=#actions,checkpoint+1,-1 do
+    local action=actions[i]
+    if action.token then
+      local key="job-"..action.token..":callback"
+      if action.kind=="cancel" then hooks[key]=action.previous
+      else hooks[key]=nil end
+    elseif action.kind=="diff" or action.kind=="clear" then
+      subscriptions[action.owner]=action.previous
+    end
+    actions[i]=nil
+  end
 end
 
 -- Mutations queued by a failed callback must never reach editor buffers.
@@ -35,7 +50,7 @@ local function invoke(callback, ...)
   end
   timings[owner] = info
   if not result[1] then
-    for i = #actions, checkpoint + 1, -1 do actions[i] = nil end
+    discard(checkpoint)
     error(result[2], 0)
   end
   return table.unpack(result, 2, result.n)
@@ -301,7 +316,8 @@ function r.emit(event, data)
   local names, callbacks, errors = {}, {}, {}
   for id in pairs(hooks) do
     local hook = current(hooks, id)
-    if hook and hook.event == event then names[#names + 1], callbacks[id] = id, hook end
+    if hook and hook.event == event and
+       (event ~= "diff" or subscriptions[hook.owner]==nil or subscriptions[hook.owner]==data.base) then names[#names + 1], callbacks[id] = id, hook end
   end
   table.sort(names)
   for _, id in ipairs(names) do
@@ -328,6 +344,12 @@ function r.buffer.get(id)
 end
 function r.buffer.get_lines(id, first, last)
   id = id or r.buffer.current()
+  if r._get_range and (first or last) then
+    local n=r.buffer.get(id).line_count
+    first,last=math.max(first or 1,1),math.min(last or n,n)
+    if first>last then return {} end
+    return r._get_range(id,first,last)
+  end
   local lines = r._get_lines and r._get_lines(id) or r.buffer.get(id).lines
   assert(lines, "Buffer text is only available during an editor callback")
   first, last = first or 1, last or #lines
@@ -435,7 +457,58 @@ for index, searcher in ipairs(package.searchers) do
   end
 end
 
+-- Snapshot table contents, preserving identity, cycles and aliases for
+-- existing closures. Only plain Lua state is transactional.
+local function checkpoint_state()
+  local root, saved, todo = r.state, {}, {r.state}
+  while #todo>0 do
+    local t=table.remove(todo)
+    if type(t)=="table" and not saved[t] then
+      local fields={}
+      saved[t]=fields
+      for key,value in next,t do
+        fields[key]=value
+        if type(key)=="table" then todo[#todo+1]=key end
+        if type(value)=="table" then todo[#todo+1]=value end
+      end
+    end
+  end
+  return function()
+    r.state=root
+    for t,fields in pairs(saved) do
+      for k in next,t do rawset(t,k,nil) end
+      for k,v in next,fields do rawset(t,k,v) end
+    end
+  end
+end
+
+-- Nested setup shares an outer commit boundary. Never tear down the old
+-- instance while its replacement can still be rolled back.
+local pending
+local function setup_module(name,m,opts)
+  if m.teardown then
+    pending.abort[#pending.abort+1]={name,m.teardown}
+  end
+  m.setup(opts)
+  lifecycle[name]={teardown=m.teardown,opts=opts}
+end
+
+local function cleanup(entry)
+  local saved = actions
+  actions = {}
+  local ok,err = pcall(r._with_owner,entry[1],invoke,entry[2])
+  actions=saved
+  if not ok then r.message("teardown failed for "..entry[1].." - "..tostring(err)) end
+end
+
 local function transaction(owners, callback)
+  assert(#actions+#owners<=4096,"not enough action capacity for reload")
+  local restore=checkpoint_state()
+  local outer=pending
+  pending=pending or {abort={},commit={}}
+  local abort_at,commit_at=#pending.abort,#pending.commit
+  local previous_subscriptions=subscriptions
+  subscriptions=copy(subscriptions)
   local old_commands, old_mappings, old_hooks, old_options = commands, mappings, hooks, options
   local old_resources, old_lifecycle = resources,lifecycle
   resources,lifecycle = copy(resources),copy(lifecycle)
@@ -456,7 +529,7 @@ local function transaction(owners, callback)
     end
     preserved_priorities[who] = priorities
     if resources[who] then queue({kind="release",owner=who}) end
-    resources[who],lifecycle[who] = nil,nil
+    resources[who],lifecycle[who],subscriptions[who] = nil,nil,nil
     owned_remove(commands, who)
     owned_remove(mappings, who)
     owned_remove(hooks, who)
@@ -466,6 +539,14 @@ local function transaction(owners, callback)
   local result = table.pack(pcall(callback))
   preserved_priorities = old_preserved
   if not result[1] then
+    for i=#pending.abort,abort_at+1,-1 do
+      cleanup(pending.abort[i])
+      pending.abort[i]=nil
+    end
+    for i=#pending.commit,commit_at+1,-1 do pending.commit[i]=nil end
+    pending=outer
+    subscriptions=previous_subscriptions
+    restore()
     resources,lifecycle = old_resources,old_lifecycle
     commands, mappings, hooks, options = old_commands, old_mappings, old_hooks, old_options
     for key in pairs(package.loaded) do package.loaded[key] = nil end
@@ -476,13 +557,12 @@ local function transaction(owners, callback)
   end
   for _,who in ipairs(owners) do
     local old = old_lifecycle[who]
-    if old and old.teardown then
-      local saved = actions
-      actions = {}
-      local ok,err = pcall(r._with_owner,who,invoke,old.teardown)
-      actions=saved
-      if not ok then r.message("teardown failed for "..who.." - "..tostring(err)) end
-    end
+    if old and old.teardown then pending.commit[#pending.commit+1]={who,old.teardown} end
+  end
+  local committed=pending.commit
+  pending=outer
+  if not outer then
+    for _,entry in ipairs(committed) do cleanup(entry) end
   end
   prefix_dirty = true
   r._cancel_keys()
@@ -501,8 +581,7 @@ function r._load_module(name, reload)
     if reload then for _, target in ipairs(targets) do package.loaded[target] = nil end end
     local result = require(name)
     if prior then
-      result.setup(prior.opts)
-      lifecycle[name]={teardown=result.teardown,opts=prior.opts}
+      setup_module(name,result,prior.opts)
     end
     if reload and #targets > 1 then require("vimacs.lsp") end
     return result
@@ -557,10 +636,14 @@ r.config = {}
 function r.config.reload() return r._host_config() end
 
 -- One isolated document draft, one editor action and one undo record.
-function r.buffer.transaction(id, edit)
+local function edit_draft(id,edit,first,last)
   local draft = r.buffer.get(id)
   local version = draft.revision
-  draft.lines = r.buffer.get_lines(draft.id)
+  if first then
+    assert(math.type(first)=="integer" and math.type(last)=="integer" and
+      first>=1 and last>=first and last<=draft.line_count,"invalid line range")
+  end
+  draft.lines = r.buffer.get_lines(draft.id,first,last)
   for _,action in ipairs(actions) do
     assert(action.id~=draft.id or not ({edit=true,set_lines=true,cursor=true,insert=true})[action.kind],
       "pending edits for this buffer; combine them in one transaction")
@@ -568,7 +651,7 @@ function r.buffer.transaction(id, edit)
   local checkpoint = #actions
   local ok,err = pcall(edit,draft)
   local changed = #actions~=checkpoint
-  for i=#actions,checkpoint+1,-1 do actions[i]=nil end
+  discard(checkpoint)
   if not ok then error(err,0) end
   assert(not changed,"edit the draft directly inside a transaction")
   assert(draft.id==(id or r.buffer.current()),"cannot change buffer identity")
@@ -576,6 +659,12 @@ function r.buffer.transaction(id, edit)
   r.buffer.set_lines(draft.id,draft.lines)
   local action = actions[#actions]
   action.kind,action.row,action.col,action.revision="edit",draft.row,draft.col,version
+  action.first,action.last=first,last
+end
+function r.buffer.transaction(id, edit) return edit_draft(id,edit) end
+function r.buffer.edit_range(id,first,last,edit)
+  assert(first and last,"expected an inclusive line range")
+  return edit_draft(id,edit,first,last)
 end
 
 local function resource(kind, fields)
@@ -591,16 +680,21 @@ function r.ui.gutter(id,rows)
   end
   resource("gutter",{id=id or r.buffer.current(),rows=rows})
 end
-function r.ui.clear() resource("clear",{}) end
+function r.ui.clear()
+  resource("clear",{previous=subscriptions[owner]})
+  if subscriptions[owner] then subscriptions[owner]=false end
+end
 r.diff = {}
 function r.diff.watch(base)
   assert(base=="head" or base=="index","expected head or index")
-  resource("diff",{base=base})
+  resource("diff",{base=base,previous=subscriptions[owner]})
+  subscriptions[owner]=base
 end
 
 local serial = 0
 local function listen(callback,repeatable)
   assert(type(callback)=="function","expected a callback")
+  assert(#actions<4096,"Lua action queue limit exceeded")
   serial=serial+1
   local token,event = serial,"job-"..serial
   r.hooks.add(event,"callback",function(data)
@@ -608,6 +702,10 @@ local function listen(callback,repeatable)
     callback(data)
   end)
   return token
+end
+
+function r._forget(token)
+  hooks["job-"..token..":callback"]=nil
 end
 
 r.async = {}
@@ -633,8 +731,8 @@ end
 function r.async.cancel(token)
   local key="job-"..token..":callback"
   if not current(hooks,key) or current(hooks,key).owner~=owner then return false end
+  resource("cancel",{token=token,previous=hooks[key]})
   hooks[key]=nil
-  resource("cancel",{token=token})
   return true
 end
 function r.ui.statusline(text)
@@ -645,16 +743,24 @@ local function view(opts,position,token)
   local lines=opts.lines
   assert(type(lines)=="table","expected lines")
   for _,line in ipairs(lines) do assert(type(line)=="string","expected a string") end
-  resource("view",{title=opts.title or "Esc to close",lines=copy(lines),token=token,
+  serial=serial+1
+  local id=serial
+  resource("view",{id=id,title=opts.title or "Esc to close",lines=copy(lines),token=token,
     position=opts.position or position,width=opts.width or 70,height=opts.height or 50})
+  return id
 end
-function r.ui.float(opts) view(opts,"center") end
-function r.ui.popup(opts) view(opts,"top") end
-function r.ui.panel(opts) view(opts,"bottom") end
+function r.ui.close(id)
+  assert(math.type(id)=="integer","expected a view id")
+  resource("close_view",{id=id})
+end
+function r.ui.float(opts) return view(opts,"center") end
+function r.ui.popup(opts) return view(opts,"top") end
+function r.ui.panel(opts) return view(opts,"bottom") end
 function r.ui.picker(opts,callback)
   assert(type(callback)=="function" and #opts.lines>0,"expected choices and callback")
+  for _,line in ipairs(opts.lines) do assert(type(line)=="string","expected a string") end
   local items=copy(opts.lines)
-  view(opts,"center",listen(function(data)
+  return view(opts,"center",listen(function(data)
     if data.index then callback(items[data.index],data.index) end
   end))
 end
@@ -722,8 +828,7 @@ function r.plugins.setup(specs,lock)
     for _,dep in ipairs(spec.dependencies or {}) do activate(dep) end
     local m=require(name)
     assert(type(m)=="table" and type(m.setup)=="function","expected setup in "..name)
-    m.setup(spec.opts or {})
-    lifecycle[name]={teardown=m.teardown,opts=spec.opts or {}}
+    setup_module(name,m,spec.opts or {})
   end
   transaction({},function()
     for _,name in ipairs(order) do

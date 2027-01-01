@@ -510,6 +510,14 @@ impl LuaRuntime {
         self.api()?.get::<Function>("emit")?.call((event, data))
     }
 
+    pub fn forget_callback(&self, token: u64) {
+        self.reset_budget();
+        let _ = self
+            .api()
+            .and_then(|api| api.get::<Function>("_forget"))
+            .and_then(|f| f.call::<()>(token));
+    }
+
     pub fn take_actions(&self) -> mlua::Result<Vec<Table>> {
         self.api()?
             .get::<Function>("_take_actions")?

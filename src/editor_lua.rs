@@ -171,10 +171,26 @@ impl Editor {
                 )
             })?;
             api.set("_get_lines", provider)?;
+            api.set(
+                "_get_range",
+                scope.create_function(|lua, (id, first, last): (u64, usize, usize)| {
+                    let doc = self
+                        .buffer_document(id)
+                        .ok_or_else(|| mlua::Error::external("buffer no longer exists"))?;
+                    let slice = doc
+                        .lines
+                        .get(first.saturating_sub(1)..last)
+                        .ok_or_else(|| mlua::Error::external("invalid range"))?;
+                    lua.create_sequence_from(
+                        slice.iter().map(|line| line.iter().collect::<String>()),
+                    )
+                })?,
+            )?;
             operation(&runtime)
         });
         // Do not leave an expired scoped callback reachable between dispatches.
         api.set("_get_lines", Value::Nil)?;
+        api.set("_get_range", Value::Nil)?;
         result
     }
 
@@ -282,7 +298,11 @@ impl Editor {
             }
         };
         for action in actions {
+            let token = action.get::<Option<u64>>("token").ok().flatten();
             if let Err(error) = self.apply_lua_action(action) {
+                if let Some(token) = token {
+                    self.lua.forget_callback(token);
+                }
                 self.message = format!("Lua action: {error}");
                 if self.extensions.headless {
                     self.extensions.error = Some(self.message.clone());
@@ -296,7 +316,9 @@ impl Editor {
         let kind: String = action.get("kind")?;
         match kind.as_str() {
             "gutter" | "diff" | "decorate" => self.gutter(action)?,
-            "clear" | "release" | "status" | "job" | "cancel" | "view" => self.extension(action)?,
+            "clear" | "release" | "status" | "job" | "cancel" | "view" | "close_view" => {
+                self.extension(action)?
+            }
             "core" => {
                 let name: String = action.get("name")?;
                 let args: Option<Table> = action.get("args")?;
@@ -392,6 +414,15 @@ impl Editor {
                         "buffer changed before transaction commit",
                     ));
                 }
+                let range = if let Some(first) = action.get::<Option<usize>>("first")? {
+                    let last = action.get::<usize>("last")?;
+                    if first == 0 || last < first || last > self.slot_doc(index).lines.len() {
+                        return Err(mlua::Error::external("invalid line range"));
+                    }
+                    Some(first - 1..last)
+                } else {
+                    None
+                };
                 // Validate every value before taking snapshots or touching text.
                 let lines = if kind == "set_lines" || kind == "edit" {
                     let lines = action
@@ -403,7 +434,7 @@ impl Editor {
                             "buffer lines must not contain newlines",
                         ));
                     }
-                    Some(if lines.is_empty() {
+                    Some(if lines.is_empty() && range.is_none() {
                         vec![Vec::new()]
                     } else {
                         lines.iter().map(|line| line.chars().collect()).collect()
@@ -424,12 +455,27 @@ impl Editor {
                 } else {
                     None
                 };
+                let apply = |doc: &mut Document| {
+                    if let Some(range) = range {
+                        let start = range.start;
+                        doc.lines
+                            .splice(range, lines.expect("validated range replacement"));
+                        if doc.lines.is_empty() {
+                            doc.lines.push(Vec::new());
+                        }
+                        doc.invalidate_syntax_from(start.min(doc.lines.len() - 1));
+                        doc.dirty = true;
+                        mutate_document(doc, None, None, position);
+                    } else {
+                        mutate_document(doc, lines, text, position);
+                    }
+                };
                 if index == self.active_slot {
                     if kind != "cursor" {
                         self.remember();
                         self.insert_changed = false;
                     }
-                    mutate_document(&mut self.doc, lines, text, position);
+                    apply(&mut self.doc);
                     self.dismiss_completion();
                     if self.mode.is_visual() {
                         self.leave_visual();
@@ -440,7 +486,7 @@ impl Editor {
                         push_snapshot(&mut buffer.undo, Snapshot::capture(&buffer.doc));
                         buffer.redo.clear();
                     }
-                    mutate_document(&mut buffer.doc, lines, text, position);
+                    apply(&mut buffer.doc);
                 }
             }
             _ => {

@@ -46,8 +46,51 @@ assert(not pcall(v.plugins.reload,"fixture"))
 assert(stopped==0 and v.commands.run("fixture"))
 package.preload.fixture=loader
 v.plugins.reload("fixture")
-assert(stopped==1 and loaded==2 and v.commands.run("fixture"))
+-- The file itself is still in a transaction. The old instance remains
+-- live until the outer load commits.
+assert(stopped==0 and loaded==2 and v.commands.run("fixture"))
+v.async.schedule(function() assert(stopped==1,"old teardown did not commit") end)
 assert(#v.plugins.inspect()>0 and v.plugins.profile().fixture.calls>0)
 v.hooks.add("editor_exit","contract",function()
   assert(ran and scheduled,"missing asynchronous result")
 end)
+
+-- Roll back earlier dependencies even when setup is nested in a file load.
+local shared={value="before"}
+shared.self=shared
+v.state.left,v.state.right=shared,shared
+local cleaned={}
+package.preload.early=function()
+  return {
+    setup=function()
+      v.state.left.value="changed"
+      v.state.right={}
+      v.state.extra=true
+      v.commands.add("temporary",function() end)
+      v.async.schedule(function() error("escaped rollback") end)
+    end,
+    teardown=function() cleaned[#cleaned+1]="early" end
+  }
+end
+package.preload.late=function()
+  return {
+    setup=function() error("reject group") end,
+    teardown=function() cleaned[#cleaned+1]="late" end
+  }
+end
+assert(not pcall(v.plugins.setup,{early={},late={dependencies={"early"}}}))
+assert(table.concat(cleaned,",")=="late,early")
+assert(v.state.left==shared and shared.self==shared and v.state.right==shared)
+assert(shared.value=="before" and not v.state.extra)
+assert(not v.commands.run("temporary"))
+assert(not pcall(v.buffer.edit_range,id,0,1,function() end))
+
+-- Failed commands cannot leave callback registrations or cancel a live timer.
+local existing=v.async.timer(60000,function() error("timer not cancelled") end)
+v.commands.add("bad-job",function()
+  assert(v.async.cancel(existing))
+  v.async.schedule(function() error("escaped command") end)
+  error("reject command")
+end)
+assert(not pcall(v.commands.run,"bad-job"))
+assert(v.async.cancel(existing))

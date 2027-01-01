@@ -176,8 +176,12 @@ struct ResultSet {
 #[derive(Default)]
 pub(super) struct State {
     notes: std::collections::BTreeMap<(String, u64), HashMap<usize, String>>,
-    source: Option<(String, bool)>,
+    subscribers: HashMap<String, bool>,
+    comparisons: [Comparison; 2],
     layers: std::collections::BTreeMap<(String, u64), HashMap<usize, Sign>>,
+}
+#[derive(Default)]
+struct Comparison {
     pending: Option<Receiver<ResultSet>>,
     views: HashMap<u64, ResultSet>,
     waiting: HashMap<u64, (u64, Instant)>,
@@ -203,10 +207,12 @@ impl State {
         fit_cells(&out, width).trim_end().to_owned()
     }
     pub fn saved(&mut self, id: u64) {
-        if let Some(view) = self.views.get_mut(&id) {
-            view.checked = Instant::now() - REFRESH;
+        for comparison in &mut self.comparisons {
+            if let Some(view) = comparison.views.get_mut(&id) {
+                view.checked = Instant::now() - REFRESH;
+            }
+            comparison.pending = None;
         }
-        self.pending = None;
     }
 
     pub fn paint(&self, out: &mut impl Write, id: u64, row: usize) -> io::Result<()> {
@@ -252,23 +258,14 @@ impl Editor {
                 self.signs.notes.insert((owner, id), notes);
             }
             "diff" => {
-                self.signs.source = Some((owner, action.get::<String>("base")? == "head"));
-                self.signs.views.clear();
-                self.signs.pending = None;
+                let head = action.get::<String>("base")? == "head";
+                self.signs.subscribers.insert(owner, head);
+                self.signs.comparisons[head as usize] = Comparison::default();
             }
             "clear" | "release" => {
                 self.signs.notes.retain(|(who, _), _| who != &owner);
                 self.signs.layers.retain(|(who, _), _| who != &owner);
-                if self
-                    .signs
-                    .source
-                    .as_ref()
-                    .is_some_and(|(who, _)| who == &owner)
-                {
-                    self.signs.source = None;
-                    self.signs.views.clear();
-                    self.signs.pending = None;
-                }
+                self.signs.subscribers.remove(&owner);
             }
             _ => {
                 let id = action.get::<u64>("id")?;
@@ -300,22 +297,30 @@ impl Editor {
     }
 
     pub(super) fn poll_signs(&mut self) {
-        use std::sync::mpsc::TryRecvError;
         self.signs
             .notes
             .retain(|(_, id), _| self.buffer_ids.contains(id));
         self.signs
             .layers
             .retain(|(_, id), _| self.buffer_ids.contains(id));
-        let Some((_, head)) = self.signs.source.clone() else {
-            return;
-        };
-        if let Some(rx) = &self.signs.pending {
+        for head in [false, true] {
+            if self.signs.subscribers.values().any(|v| *v == head) {
+                self.poll_comparison(head);
+            } else {
+                self.signs.comparisons[head as usize] = Comparison::default();
+            }
+        }
+    }
+
+    fn poll_comparison(&mut self, head: bool) {
+        use std::sync::mpsc::TryRecvError;
+        let slot = head as usize;
+        if let Some(rx) = &self.signs.comparisons[slot].pending {
             let result = rx.try_recv();
             if matches!(result, Err(TryRecvError::Empty)) {
                 return;
             }
-            self.signs.pending = None;
+            self.signs.comparisons[slot].pending = None;
             if let Ok(result) = result {
                 let id = result.key.id;
                 if let Some(i) = self.buffer_ids.iter().position(|v| *v == id) {
@@ -323,11 +328,15 @@ impl Editor {
                     if doc.revision == result.key.revision
                         && doc.path.as_ref() == Some(&result.key.path)
                     {
-                        let changed =
-                            self.signs.views.get(&id).map(|v| &v.changes) != Some(&result.changes);
+                        let changed = self.signs.comparisons[slot]
+                            .views
+                            .get(&id)
+                            .map(|v| &v.changes)
+                            != Some(&result.changes);
                         if changed {
                             let lua = self.lua.lua().clone();
                             self.emit_lua("diff", |event| {
+                                event.set("base", if head { "head" } else { "index" })?;
                                 event.set("id", id)?;
                                 event.set(
                                     "hunks",
@@ -355,7 +364,7 @@ impl Editor {
                                 event.set("ranges", ranges)
                             });
                         }
-                        self.signs.views.insert(id, result);
+                        self.signs.comparisons[slot].views.insert(id, result);
                         if changed {
                             self.drain_lua_actions();
                         }
@@ -369,8 +378,12 @@ impl Editor {
             .map(|w| w.buffer_id)
             .chain([self.buffer_ids[self.active_slot]])
             .collect();
-        self.signs.views.retain(|id, _| visible.contains(id));
-        self.signs.waiting.retain(|id, _| visible.contains(id));
+        self.signs.comparisons[slot]
+            .views
+            .retain(|id, _| visible.contains(id));
+        self.signs.comparisons[slot]
+            .waiting
+            .retain(|id, _| visible.contains(id));
         for id in visible {
             let Some(i) = self.buffer_ids.iter().position(|v| *v == id) else {
                 continue;
@@ -380,14 +393,16 @@ impl Editor {
                 continue;
             };
             let revision = doc.revision;
-            let previous = self.signs.views.get(&id).filter(|r| r.key.path == path);
+            let previous = self.signs.comparisons[slot]
+                .views
+                .get(&id)
+                .filter(|r| r.key.path == path);
             let cached = previous.filter(|r| r.checked.elapsed() < REFRESH);
             if cached.is_some_and(|r| r.key.revision == revision) {
                 continue;
             }
             let base = cached.map(|r| (r.base.clone(), r.checked));
-            let wait = self
-                .signs
+            let wait = self.signs.comparisons[slot]
                 .waiting
                 .entry(id)
                 .or_insert((revision, Instant::now()));
@@ -403,7 +418,7 @@ impl Editor {
                 .then(|| doc.lsp_text());
             let (tx, rx) = mpsc::channel();
             let key = Snapshot { id, path, revision };
-            self.signs.pending = Some(rx);
+            self.signs.comparisons[slot].pending = Some(rx);
             std::thread::spawn(move || {
                 let (base, checked) = base.unwrap_or_else(|| {
                     let data = if text.is_none() {
@@ -477,11 +492,11 @@ mod tests {
         let id = e.buffer_ids[e.active_slot];
         loop {
             e.poll_signs();
-            if e.signs
-                .views
-                .get(&id)
-                .is_some_and(|v| v.key.revision == e.doc.revision && v.checked.elapsed() < REFRESH)
-            {
+            if e.signs.comparisons.iter().any(|c| {
+                c.views.get(&id).is_some_and(|v| {
+                    v.key.revision == e.doc.revision && v.checked.elapsed() < REFRESH
+                })
+            }) {
                 return;
             }
             assert!(start.elapsed() < Duration::from_secs(8), "No Git result");
@@ -507,7 +522,7 @@ mod tests {
         e.doc.insert('x');
         wait(&mut e);
         let id = e.buffer_ids[e.active_slot];
-        assert_eq!(e.signs.views[&id].changes.hunks, [4]);
+        assert_eq!(e.signs.comparisons[0].views[&id].changes.hunks, [4]);
         let mut out = Vec::new();
         e.draw_at(&mut out, 100, 20).unwrap();
         let mut term = vt100::Parser::new(20u16.try_into().unwrap(), 100u16.try_into().unwrap(), 0);
@@ -515,7 +530,7 @@ mod tests {
         assert_eq!(term.screen().cell(4, 3).unwrap().contents(), "+");
         e.command("gitsigns head");
         wait(&mut e);
-        assert_eq!(e.signs.views[&id].changes.hunks, [1, 4]);
+        assert_eq!(e.signs.comparisons[1].views[&id].changes.hunks, [1, 4]);
         for (keys, row) in [(" cp", 1), (" cn", 4), (" cn", 1), ("[c", 4), ("]c", 1)] {
             for ch in keys.chars() {
                 e.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE), 18);
@@ -523,7 +538,50 @@ mod tests {
             assert_eq!(e.doc.row, row);
         }
         e.command("gitsigns off");
-        assert!(e.signs.views.is_empty());
+        assert!(e.signs.subscribers.is_empty());
+    }
+
+    #[test]
+    fn subscribers_share_work_without_changing_another_owners_base() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("file");
+        git(tmp.path(), &["init", "-q"]);
+        std::fs::write(&path, "first\n").unwrap();
+        git(tmp.path(), &["add", "."]);
+        git(tmp.path(), &["commit", "-qm", "fixture"]);
+        std::fs::write(&path, "staged\n").unwrap();
+        git(tmp.path(), &["add", "."]);
+        let mut e = Editor::new(Document::open(path).unwrap());
+        e.with_lua(20, |lua| {
+            lua.eval(
+                r#"
+          received={}
+          for _,base in ipairs({"index","head"}) do
+            vimacs._with_owner(base,function()
+              vimacs.diff.watch(base)
+              vimacs.hooks.add("diff",base,function(event)
+                assert(event.base==base)
+                received[base]=#event.hunks
+              end)
+            end)
+          end
+        "#,
+            )
+        })
+        .unwrap();
+        e.drain_lua_actions();
+        let start = Instant::now();
+        while e.signs.comparisons.iter().any(|c| c.views.is_empty()) {
+            e.poll_signs();
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        e.lua.eval("assert(received.index==0 and received.head==1); vimacs._with_owner('head',vimacs.ui.clear)").unwrap();
+        e.drain_lua_actions();
+        e.poll_signs();
+        assert_eq!(e.signs.subscribers.len(), 1);
+        assert!(!e.signs.comparisons[0].views.is_empty());
+        assert!(e.signs.comparisons[1].views.is_empty());
     }
 
     #[test]

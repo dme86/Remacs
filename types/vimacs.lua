@@ -60,6 +60,12 @@ function vimacs.buffer.get_lines(id,first,last) end
 ---@param id integer|nil
 ---@param edit fun(draft:VimacsDraft)
 function vimacs.buffer.transaction(id,edit) end
+---Main after 0.3.0. Only the inclusive range appears in draft.lines.
+---@param id integer|nil
+---@param first integer
+---@param last integer
+---@param edit fun(draft:VimacsDraft)
+function vimacs.buffer.edit_range(id,first,last,edit) end
 ---@param id integer|nil
 ---@param lines string[]
 function vimacs.buffer.set_lines(id,lines) end
@@ -70,13 +76,17 @@ function vimacs.buffer.switch(id) end
 function vimacs.buffer.close(id,force) end
 vimacs.ui = {}
 ---@param opts VimacsView
+---@return integer id Available after 0.3.0
 function vimacs.ui.float(opts) end
 ---@param opts VimacsView
+---@return integer id Available after 0.3.0
 function vimacs.ui.popup(opts) end
 ---@param opts VimacsView
+---@return integer id Available after 0.3.0
 function vimacs.ui.panel(opts) end
 ---@param opts VimacsView
 ---@param callback fun(text:string,index:integer)
+---@return integer id Available after 0.3.0
 function vimacs.ui.picker(opts,callback) end
 ---@param id integer|nil
 ---@param rows VimacsSign[]
@@ -85,6 +95,9 @@ function vimacs.ui.validate_sign(style) end
 function vimacs.ui.decorate(id,rows) end
 function vimacs.ui.statusline(text) end
 function vimacs.ui.clear() end
+---Close one view belonging to this plugin.
+---@param id integer
+function vimacs.ui.close(id) end
 vimacs.diff = {}
 ---@param base 'head'|'index'
 function vimacs.diff.watch(base) end

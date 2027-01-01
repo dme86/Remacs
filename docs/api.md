@@ -102,6 +102,34 @@ vimacs.plugins.setup({
 
 The first `:review` loads the module. Omit `command` for eager loading. List required module names in `dependencies` and include each in the same specification. Cycles, missing dependencies and incompatible API declarations fail before setup. Use `:reload review` to replace the module. A successful replacement releases the previous owner's jobs and UI and calls the former teardown. Failed loads restore registrations and pending actions. Teardown runs again for active modules on exit. External side effects and arbitrary Lua globals cannot be rolled back.
 
+## Changes on main after v0.3.0
+
+These additions are available in builds from main. Feature-test `vimacs.buffer.edit_range` and `vimacs.ui.close` when supporting v0.3.0.
+
+### Edit part of a document
+
+```lua
+vimacs.buffer.edit_range(nil, 10, 12, function(d)
+  for i, line in ipairs(d.lines) do
+    d.lines[i] = line:gsub("%s+$", "")
+  end
+end)
+```
+
+The bounds are one-based and inclusive. Here `d.lines[1]` represents document line 10. Cursor coordinates remain document-relative. Assign an empty array to delete the selected lines. Only the requested lines travel to Lua and only that range is spliced back. Undo still stores a full document snapshot. A stale revision rejects the edit.
+
+### Manage independent views and comparisons
+
+All four view constructors now return a stable ID. A plugin can open multiple views and dismiss its own with `vimacs.ui.close(id)`. The newest view handles input. Closing it restores the previous one. There is a limit of 32 simultaneous overlays. Panels remain overlays.
+
+Each owner can independently select `index` or `head`. Owners with the same baseline share the comparison worker. Check `event.base` in a passive diff hook to tell the two streams apart. Clearing one owner's UI leaves other subscriptions intact.
+
+### Understand cleanup boundaries
+
+Setup failure runs cleanup for attempted modules in reverse order. Previous instances remain active until the outer load commits. On failure the host restores registrations, queued actions and plain tables reachable from `vimacs.state`, preserving shared references and cycles. Globals, metatables, userdata, external I/O and host actions that have already committed are outside this guarantee. A host failure is reported separately.
+
+Cancelling a running process or unloading its owner stops the job's Unix process group. Descendants that explicitly leave that group can survive. The worker drains both streams without separate reader threads. Editor shutdown waits for worker cleanup.
+
 ## Pin managed Git plugins
 
 The existing manifest tracks installed commits. To enforce a reviewed set across machines, save the output of `vimacs --plugin-lock` as `plugins.lock.json` in the configuration directory. Each entry under `plugins` contains a full `sha` and can include a `dependencies` array of managed plugin names. With a lock present, the complete installed set, commit IDs, API and dependency graph are checked before any managed search path or entry loads. Review and regenerate pins after intentional updates, preserving any manually declared dependencies. This verifies installed snapshots. It does not fetch missing commits. Without the file, entries load alphabetically.
