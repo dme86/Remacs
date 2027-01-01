@@ -160,6 +160,10 @@ for _, name in ipairs({"help", "h"}) do
 end
 bind("normal", "f1", "context_help")
 bind("normal", "<leader> ?", "context_help")
+vimacs.commands.add("cursor", function(args)
+  vimacs.core("cursor", { args = args })
+end)
+
 vimacs.commands.add("numberstyle", function(args)
   vimacs.core("numberstyle", { args = args })
 end)

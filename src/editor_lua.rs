@@ -630,6 +630,7 @@ impl Editor {
             "manual" => self.open_manual(&args.get::<String>("query")?),
             "context_help" => self.context_help(),
 
+            "cursor" => self.message = self.cursor.configure(&args.get::<String>("args")?),
             "numberstyle" => self.number_style_command(&args.get::<String>("args")?),
             "popup" => self.message = self.popups.configure(&args.get::<String>("args")?),
             "bufferline" => {

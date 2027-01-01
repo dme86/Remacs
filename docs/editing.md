@@ -152,3 +152,32 @@ To keep your preferences across restarts, add these lines to
 vimacs.commands.run("numberstyle", "color #FFB454")
 vimacs.commands.run("numberstyle", "bold off")
 ```
+
+## Cursor blinking
+
+On main after v0.4.0 the block cursor alternates between visible and hidden
+every 600 ms, with no idle timeout. Typing or pasting makes it visible again.
+The project terminal follows the child application's cursor visibility.
+
+| Command | Effect |
+| --- | --- |
+| `:cursor` | Show the current settings |
+| `:cursor blink on` | Blink continuously at the configured interval |
+| `:cursor blink off` | Keep a steady block |
+| `:cursor blink terminal` | Use the terminal's default shape and blinking |
+| `:cursor interval 500` | Set the length of each phase in milliseconds (100–5000) |
+| `:cursor timeout 10` | Blink for ten seconds after input, then stay visible |
+| `:cursor timeout 0` | Enable blinking without a timeout |
+| `:cursor reset` | Restore the Vimacs defaults |
+
+To keep a custom setting, add these lines to `init.lua`.
+
+```lua
+vimacs.commands.run("cursor", "interval 500")
+vimacs.commands.run("cursor", "timeout 10")
+```
+
+If your terminal forces native blinking, you may see two rhythms. In Alacritty
+use `blinking = "Off"` in the cursor style to allow Vimacs to control the
+rhythm. For terminal-managed blinking use `:cursor blink terminal` and set
+`blink_timeout = 0` under `[cursor]` in Alacritty to disable its idle timeout.

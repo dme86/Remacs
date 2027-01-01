@@ -7,6 +7,7 @@ mod code_tools;
 mod command_panel;
 mod completion;
 mod completion_ui;
+mod cursor;
 mod diagnostics;
 mod diff;
 mod document;
@@ -331,6 +332,7 @@ struct Editor {
     prompt: Option<Prompt>,
     extensions: extensions::Resources,
     signs: diff::State,
+    cursor: cursor::Cursor,
     number_style: number_style::NumberStyle,
     popups: popups::Settings,
     command_names: Vec<String>,
@@ -421,6 +423,7 @@ impl Editor {
             prompt: None,
             extensions: Default::default(),
             signs: Default::default(),
+            cursor: cursor::Cursor::default(),
             number_style: number_style::NumberStyle::default(),
             popups: popups::Settings::default(),
             command_names: Vec::new(),
@@ -2009,6 +2012,7 @@ impl Editor {
     /// Bracketed paste arrives as one event instead of a stream of hotkeys.
     /// In Insert mode this is one undoable edit, even with multiline Unicode.
     fn pasted(&mut self, text: &str) {
+        self.cursor.restart();
         if self.extensions.visible() {
             return;
         }
@@ -2414,6 +2418,8 @@ impl Editor {
             ("terminal", "safe default top bottom left right float"),
             ("plugins", "add check install remove sync update"),
             ("gitsigns", "on off toggle index head refresh next prev"),
+            ("cursor", "blink interval timeout reset"),
+            ("cursor blink", "on off terminal"),
             ("numberstyle", "bold color reset"),
             ("numberstyle bold", "on off"),
             ("numberstyle color", "default"),
@@ -2631,6 +2637,7 @@ impl Editor {
     }
 
     fn key(&mut self, key: KeyEvent, page_height: usize) {
+        self.cursor.restart();
         if self.extension_key(key) {
             return;
         }
@@ -3934,11 +3941,12 @@ impl Editor {
             None => (screen_cursor.0, screen_cursor.1 as u16),
         };
         if cols > 0 && rows > 0 {
-            queue!(
-                output,
-                MoveTo((x.min(width - 1)) as u16, y.min(rows - 1)),
-                Show
-            )?;
+            queue!(output, MoveTo((x.min(width - 1)) as u16, y.min(rows - 1)))?;
+            let child_cursor = popup_rect
+                .and(active_terminal.as_ref())
+                .and_then(|kind| self.terminals.get(kind))
+                .map(|session| !session.parser.screen().hide_cursor());
+            self.cursor.paint(output, child_cursor)?;
         }
         self.extensions.paint(output, cols, rows)?;
         self.screen.size = Some((cols, rows - u16::from(show_buffers)));
@@ -4244,6 +4252,7 @@ impl Drop for TerminalGuard {
         let _ = execute!(
             io::stdout(),
             DisableBracketedPaste,
+            crossterm::cursor::SetCursorStyle::DefaultUserShape,
             Show,
             ResetColor,
             LeaveAlternateScreen

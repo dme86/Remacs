@@ -74,3 +74,9 @@ Type to filter topics. Up and Down select a result. Enter opens it.
 Type in a topic to filter its lines. Ctrl+U clears the search.
 Left or Esc goes back. Ctrl+G closes help from either view.
 F1 and SPC ? show actions for the cursor.
+
+Cursor blinking
+:cursor shows current settings. :cursor blink on enables continuous blinking.
+:cursor blink off keeps a steady block. :cursor blink terminal uses the terminal default.
+:cursor interval 600 sets the duration of a phase in milliseconds.
+:cursor timeout 5 stops blinking after five idle seconds. Set it to 0 for no timeout.
