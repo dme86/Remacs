@@ -8,6 +8,22 @@ local state = vimacs.state.toggleterm or { sessions = {} }
 vimacs.state.toggleterm = state
 local sessions = state.sessions
 
+local layout = {position="top", height=40, width=100}
+function M.setup(opts)
+  local pos = opts.position or layout.position
+  assert(({top=true,bottom=true,left=true,right=true,float=true})[pos], "invalid terminal position")
+  local function percent(value)
+    assert(math.type(value)=="integer" and value>=1 and value<=100, "expected 1..100 percent")
+    return value
+  end
+  layout = {position=pos, height=percent(opts.height or layout.height), width=percent(opts.width or layout.width)}
+end
+
+function M.layout(key)
+  if sessions[key] and sessions[key].program == "lazygit" then return "float",90,80 end
+  return layout.position,layout.width,layout.height
+end
+
 M.dismiss_key = "ctrl-t"
 
 M.keys = {
@@ -38,6 +54,10 @@ end
 function M.toggle(kind, cwd)
   local program = M.programs[kind]
   if not program then return { action = "error", message = "Unknown popup: " .. tostring(kind) } end
+  local name = kind
+  if sessions[name .. ":" .. cwd] or (sessions[name] and sessions[name].cwd ~= cwd) then
+    kind = name .. ":" .. cwd
+  end
   if state.active == kind then
     state.active = nil
     return { action = "hide", kind = kind }
@@ -47,7 +67,7 @@ function M.toggle(kind, cwd)
   if session then
     return { action = "show", kind = kind, title = session.title }
   end
-  session = { title = program.title, cwd = cwd }
+  session = { title = program.title, cwd = cwd, program = name }
   sessions[kind] = session
   return {
     action = "open",
@@ -72,7 +92,14 @@ end
 for kind in pairs(M.programs) do
   vimacs.commands.add(kind, function() vimacs.core("terminal", { kind = kind }) end)
 end
-vimacs.commands.add("terminal", function() vimacs.core("terminal", { kind = "shell" }) end)
+vimacs.commands.add("terminal", function(args)
+  if args ~= "" then
+    local pos,h,w = args:match("^(%a+)%s*(%d*)%s*(%d*)$")
+    assert(pos,"terminal [top|bottom|float|left|right] [height] [width]")
+    M.setup{position=pos,height=tonumber(h),width=tonumber(w)}
+  end
+  vimacs.core("terminal", {kind="shell"})
+end)
 for key, kind in pairs(M.keys) do
   local mode = key:match("^ctrl%-") and "global" or "normal"
   vimacs.keymap.set(mode, key, kind)

@@ -275,12 +275,18 @@ impl Editor {
             Ok(actions) => actions,
             Err(error) => {
                 self.message = format!("Lua actions: {error}");
+                if self.extensions.headless {
+                    self.extensions.error = Some(self.message.clone());
+                }
                 return;
             }
         };
         for action in actions {
             if let Err(error) = self.apply_lua_action(action) {
                 self.message = format!("Lua action: {error}");
+                if self.extensions.headless {
+                    self.extensions.error = Some(self.message.clone());
+                }
             }
         }
         self.refresh_lua_catalog();
@@ -289,6 +295,8 @@ impl Editor {
     fn apply_lua_action(&mut self, action: Table) -> mlua::Result<()> {
         let kind: String = action.get("kind")?;
         match kind.as_str() {
+            "gutter" | "diff" | "decorate" => self.gutter(action)?,
+            "clear" | "release" | "status" | "job" | "cancel" | "view" => self.extension(action)?,
             "core" => {
                 let name: String = action.get("name")?;
                 let args: Option<Table> = action.get("args")?;
@@ -371,15 +379,21 @@ impl Editor {
                     self.message = "Buffer closed".into();
                 }
             }
-            "set_lines" | "insert" | "cursor" => {
+            "edit" | "set_lines" | "insert" | "cursor" => {
                 let id: u64 = action.get("id")?;
                 let index = self
                     .buffer_ids
                     .iter()
                     .position(|value| *value == id)
                     .ok_or_else(|| mlua::Error::external("buffer no longer exists"))?;
+                if kind == "edit" && action.get::<u64>("revision")? != self.slot_doc(index).revision
+                {
+                    return Err(mlua::Error::external(
+                        "buffer changed before transaction commit",
+                    ));
+                }
                 // Validate every value before taking snapshots or touching text.
-                let lines = if kind == "set_lines" {
+                let lines = if kind == "set_lines" || kind == "edit" {
                     let lines = action
                         .get::<Table>("lines")?
                         .sequence_values::<String>()
@@ -402,7 +416,7 @@ impl Editor {
                 } else {
                     None
                 };
-                let position = if kind == "cursor" {
+                let position = if kind == "cursor" || kind == "edit" {
                     Some((
                         action.get::<usize>("row")?.saturating_sub(1),
                         action.get::<usize>("col")?.saturating_sub(1),
@@ -547,6 +561,7 @@ impl Editor {
                 self.signature_action(&args.get::<Option<String>>("args")?.unwrap_or_default())
             }
             "context_help" => self.context_help(),
+
             "numberstyle" => self.number_style_command(&args.get::<String>("args")?),
             "popup" => self.message = self.popups.configure(&args.get::<String>("args")?),
             "bufferline" => {
@@ -811,6 +826,9 @@ impl Editor {
         });
         if let Err(error) = result {
             self.message = format!("Lua hook ({name}): {error}");
+            if self.extensions.headless {
+                self.extensions.error = Some(self.message.clone());
+            }
         }
     }
 
@@ -1098,6 +1116,31 @@ mod tests {
 
     fn press(editor: &mut Editor, key: KeyCode) {
         editor.key(KeyEvent::new(key, KeyModifiers::NONE), 10);
+    }
+
+    #[test]
+    fn draft_and_picker_have_single_undo_and_own_input() {
+        let mut e = editor("original");
+        eval(
+            &mut e,
+            r#"
+          vimacs.buffer.transaction(nil,function(d)
+            d.lines[1]="changed"
+            d.lines[2]=d.lines[1].." again"
+            d.row,d.col=2,3
+          end)
+          vimacs.ui.decorate(nil,{{row=1,text="hint"}})
+          vimacs.ui.picker({lines={"a","b"}},function(item) vimacs.message(item) end)
+        "#,
+        );
+        assert_eq!((e.doc.row, e.doc.col), (1, 2));
+        assert_eq!(e.signs.note(1, 0, 10), "  hint");
+        press(&mut e, KeyCode::Down);
+        press(&mut e, KeyCode::Enter);
+        assert_eq!(e.message, "b");
+        assert_eq!(e.undo.len(), 1);
+        press(&mut e, KeyCode::Char('u'));
+        assert_eq!(e.doc.lsp_text(), "original");
     }
 
     #[test]

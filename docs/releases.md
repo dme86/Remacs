@@ -66,3 +66,15 @@ The checksum checks download integrity. The updater trusts the repository's
 GitHub release metadata over HTTPS. Limit write access to release tags.
 For unsupported systems or incompatible system libraries, use `make install`
 from a checkout of the desired tag.
+
+## Size checks
+
+The release profile uses ThinLTO, size optimization, one codegen unit
+and symbol stripping. Tree-sitter grammar crates are test dependencies.
+Each native job builds and verifies the separate [parser pack](install.md#optional-parsers)
+before publishing it alongside the executable with checksums.
+
+Compare uncompressed binaries on the same target with `wc -c` and inspect
+sections using `size -m` on macOS or `size -A` on Linux. Use
+`cargo tree -e features --edges normal,features` to investigate feature
+growth. Syntect supplies colors independently of structural parsers.

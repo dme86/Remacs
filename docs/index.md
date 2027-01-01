@@ -19,6 +19,7 @@ you back to navigation. **Space** shows the next keys you can press.
 - [Set up a language server](servers.md) — connect Vimacs to your language tools.
 - [Run a shell or open Git](terminal.md) — check a project without leaving the editor.
 - [Explore plugins](plugins.md) — try the bundled tools and customize a shortcut.
+- [Build your first Lua plugin](api.md) — jump to TODOs, add UI and test without a terminal.
 
 ## Look something up
 

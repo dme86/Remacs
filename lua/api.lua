@@ -15,15 +15,25 @@ local function copy(t)
   return out
 end
 
+local resources, lifecycle, timings = {}, {}, {}
 local function queue(action)
   if #actions >= 4096 then error("Lua action queue limit exceeded") end
   actions[#actions + 1] = action
 end
 
 -- Mutations queued by a failed callback must never reach editor buffers.
+local labels=setmetatable({},{__mode="k"})
 local function invoke(callback, ...)
   local checkpoint = #actions
+  local start = r._clock()
   local result = table.pack(pcall(callback, ...))
+  local elapsed = r._clock()-start
+  local info = timings[owner] or {calls=0,max_ms=0,total_ms=0}
+  info.calls,info.total_ms = info.calls+1,info.total_ms+elapsed
+  if elapsed>=info.max_ms then
+    info.max_ms, info.slowest = elapsed, labels[callback] or tostring(callback)
+  end
+  timings[owner] = info
   if not result[1] then
     for i = #actions, checkpoint + 1, -1 do actions[i] = nil end
     error(result[2], 0)
@@ -34,6 +44,7 @@ end
 local function register(registry, key, entry)
   local kind = registry == commands and "commands" or registry == mappings and "mappings"
     or registry == options and "options" or "hooks"
+  if type(entry.callback)=="function" then labels[entry.callback]=kind.." "..key end
   local preserved = preserved_priorities[owner]
   local priorities = preserved and preserved[kind]
   next_priority = next_priority + 1
@@ -426,6 +437,8 @@ end
 
 local function transaction(owners, callback)
   local old_commands, old_mappings, old_hooks, old_options = commands, mappings, hooks, options
+  local old_resources, old_lifecycle = resources,lifecycle
+  resources,lifecycle = copy(resources),copy(lifecycle)
   local old_preserved = preserved_priorities
   preserved_priorities = copy(preserved_priorities)
   local old_loaded, checkpoint = copy(package.loaded), #actions
@@ -442,6 +455,8 @@ local function transaction(owners, callback)
       end
     end
     preserved_priorities[who] = priorities
+    if resources[who] then queue({kind="release",owner=who}) end
+    resources[who],lifecycle[who] = nil,nil
     owned_remove(commands, who)
     owned_remove(mappings, who)
     owned_remove(hooks, who)
@@ -451,6 +466,7 @@ local function transaction(owners, callback)
   local result = table.pack(pcall(callback))
   preserved_priorities = old_preserved
   if not result[1] then
+    resources,lifecycle = old_resources,old_lifecycle
     commands, mappings, hooks, options = old_commands, old_mappings, old_hooks, old_options
     for key in pairs(package.loaded) do package.loaded[key] = nil end
     for key, value in pairs(old_loaded) do package.loaded[key] = value end
@@ -458,21 +474,36 @@ local function transaction(owners, callback)
     prefix_dirty = true
     error(result[2], 0)
   end
+  for _,who in ipairs(owners) do
+    local old = old_lifecycle[who]
+    if old and old.teardown then
+      local saved = actions
+      actions = {}
+      local ok,err = pcall(r._with_owner,who,invoke,old.teardown)
+      actions=saved
+      if not ok then r.message("teardown failed for "..who.." - "..tostring(err)) end
+    end
+  end
   prefix_dirty = true
   r._cancel_keys()
   return table.unpack(result, 2, result.n)
 end
 
 function r._load_module(name, reload)
-  local bundled = { tree = true, toggleterm = true, lsp = true, mason = true, defaults = true }
+  local bundled = { gitsigns = true, tree = true, toggleterm = true, lsp = true, mason = true, defaults = true }
   if bundled[name] then name = "vimacs." .. name end
   if not reload and package.loaded[name] then return package.loaded[name] end
+  local prior = lifecycle[name]
   local targets = { name }
   -- The LSP module may retain the shared Mason module in a local variable.
   if name == "vimacs.mason" then targets[#targets + 1] = "vimacs.lsp" end
   return transaction(targets, function()
     if reload then for _, target in ipairs(targets) do package.loaded[target] = nil end end
     local result = require(name)
+    if prior then
+      result.setup(prior.opts)
+      lifecycle[name]={teardown=result.teardown,opts=prior.opts}
+    end
     if reload and #targets > 1 then require("vimacs.lsp") end
     return result
   end)
@@ -524,3 +555,202 @@ function r.plugins.remove(name)
 end
 r.config = {}
 function r.config.reload() return r._host_config() end
+
+-- One isolated document draft, one editor action and one undo record.
+function r.buffer.transaction(id, edit)
+  local draft = r.buffer.get(id)
+  local version = draft.revision
+  draft.lines = r.buffer.get_lines(draft.id)
+  for _,action in ipairs(actions) do
+    assert(action.id~=draft.id or not ({edit=true,set_lines=true,cursor=true,insert=true})[action.kind],
+      "pending edits for this buffer; combine them in one transaction")
+  end
+  local checkpoint = #actions
+  local ok,err = pcall(edit,draft)
+  local changed = #actions~=checkpoint
+  for i=#actions,checkpoint+1,-1 do actions[i]=nil end
+  if not ok then error(err,0) end
+  assert(not changed,"edit the draft directly inside a transaction")
+  assert(draft.id==(id or r.buffer.current()),"cannot change buffer identity")
+  assert(math.type(draft.row)=="integer" and draft.row>0 and math.type(draft.col)=="integer" and draft.col>0,"invalid cursor")
+  r.buffer.set_lines(draft.id,draft.lines)
+  local action = actions[#actions]
+  action.kind,action.row,action.col,action.revision="edit",draft.row,draft.col,version
+end
+
+local function resource(kind, fields)
+  fields.kind,fields.owner = kind,owner
+  resources[owner]=true
+  queue(fields)
+end
+r.ui = {validate_sign=r._sign}
+function r.ui.gutter(id,rows)
+  for _,item in ipairs(rows) do
+    assert(math.type(item.row)=="integer" and item.row>0,"expected a one-based row")
+    r.ui.validate_sign(item)
+  end
+  resource("gutter",{id=id or r.buffer.current(),rows=rows})
+end
+function r.ui.clear() resource("clear",{}) end
+r.diff = {}
+function r.diff.watch(base)
+  assert(base=="head" or base=="index","expected head or index")
+  resource("diff",{base=base})
+end
+
+local serial = 0
+local function listen(callback,repeatable)
+  assert(type(callback)=="function","expected a callback")
+  serial=serial+1
+  local token,event = serial,"job-"..serial
+  r.hooks.add(event,"callback",function(data)
+    if not repeatable then hooks[event..":callback"]=nil end
+    callback(data)
+  end)
+  return token
+end
+
+r.async = {}
+local function job(fields, callback)
+  fields.token = listen(callback,fields.path~=nil)
+  resource("job",fields)
+  return fields.token
+end
+function r.async.timer(ms,callback)
+  assert(math.type(ms)=="integer" and ms>=0 and ms<=86400000,"expected 0..86400000 ms")
+  return job({ms=ms},callback)
+end
+function r.async.schedule(callback) return r.async.timer(0,callback) end
+function r.async.watch(path,callback)
+  assert(type(path)=="string" and path~="","expected a file path")
+  return job({ms=250,path=path},callback)
+end
+function r.async.run(argv,callback,cwd)
+  assert(type(argv)=="table" and #argv>0,"expected argv")
+  for _,arg in ipairs(argv) do assert(type(arg)=="string","expected string argument") end
+  return job({ms=0,argv=copy(argv),cwd=cwd},callback)
+end
+function r.async.cancel(token)
+  local key="job-"..token..":callback"
+  if not current(hooks,key) or current(hooks,key).owner~=owner then return false end
+  hooks[key]=nil
+  resource("cancel",{token=token})
+  return true
+end
+function r.ui.statusline(text)
+  assert(type(text)=="string","expected status text")
+  resource("status",{text=text})
+end
+local function view(opts,position,token)
+  local lines=opts.lines
+  assert(type(lines)=="table","expected lines")
+  for _,line in ipairs(lines) do assert(type(line)=="string","expected a string") end
+  resource("view",{title=opts.title or "Esc to close",lines=copy(lines),token=token,
+    position=opts.position or position,width=opts.width or 70,height=opts.height or 50})
+end
+function r.ui.float(opts) view(opts,"center") end
+function r.ui.popup(opts) view(opts,"top") end
+function r.ui.panel(opts) view(opts,"bottom") end
+function r.ui.picker(opts,callback)
+  assert(type(callback)=="function" and #opts.lines>0,"expected choices and callback")
+  local items=copy(opts.lines)
+  view(opts,"center",listen(function(data)
+    if data.index then callback(items[data.index],data.index) end
+  end))
+end
+
+function r.plugins.inspect()
+  local out={}
+  for kind,registry in pairs({command=commands,keymap=mappings,hook=hooks,option=options}) do
+    for name,layers in pairs(registry) do
+      for _,entry in ipairs(layers) do
+        out[#out+1]={kind=kind,name=name,owner=entry.owner,active=current(registry,name)==entry}
+      end
+    end
+  end
+  return out
+end
+function r.plugins.profile()
+  local out={}
+  for who,stats in pairs(timings) do out[who]=copy(stats) end
+  return out
+end
+r.commands.add("inspect",function(filter)
+  local lines={}
+  for _,item in ipairs(r.plugins.inspect()) do
+    local text=("%s %s  %s  %s"):format(item.active and "+" or "-",item.owner,item.kind,item.name)
+    if text:find(filter,1,true) then lines[#lines+1]=text end
+  end
+  table.sort(lines)
+  r.ui.float{title="Registrations · + active · Esc close",lines=lines,width=90,height=80}
+end)
+r.commands.add("profile",function()
+  local lines={}
+  for who,stats in pairs(timings) do
+    lines[#lines+1]=("%8.2f ms  %6d calls  %s  %s"):format(stats.max_ms,stats.calls,who,stats.slowest)
+  end
+  table.sort(lines,function(a,b) return a>b end)
+  r.ui.float{title="Slowest callback per owner · Esc close",lines=lines,width=90}
+end)
+
+-- Opt-in lifecycle for modules. The existing manager pins immutable Git
+-- snapshots. Resolve only declared local dependencies, never download on load.
+function r.plugins.setup(specs,lock)
+  local installed={}
+  for _,plugin in ipairs(r.plugins.list()) do installed[plugin.name]=plugin.startup_sha end
+  for name,sha in pairs(lock or {}) do
+    assert(installed[name] and installed[name]==sha,"plugin lock mismatch: "..name)
+  end
+  local order,seen,stack={},{},{}
+  local function visit(name)
+    if seen[name] then return end
+    assert(not stack[name],"cyclic plugin dependency: "..name)
+    local spec=assert(specs[name],"missing dependency: "..name)
+    assert(not spec.api or spec.api==r.api_version,"incompatible API: "..name)
+    stack[name]=true
+    for _,dep in ipairs(spec.dependencies or {}) do visit(dep) end
+    stack[name],seen[name]=nil,true
+    order[#order+1]=name
+  end
+  local names={}
+  for name in pairs(specs) do names[#names+1]=name end
+  table.sort(names)
+  for _,name in ipairs(names) do visit(name) end
+  local function activate(name)
+    if lifecycle[name] then return end
+    local spec=specs[name]
+    for _,dep in ipairs(spec.dependencies or {}) do activate(dep) end
+    local m=require(name)
+    assert(type(m)=="table" and type(m.setup)=="function","expected setup in "..name)
+    m.setup(spec.opts or {})
+    lifecycle[name]={teardown=m.teardown,opts=spec.opts or {}}
+  end
+  transaction({},function()
+    for _,name in ipairs(order) do
+      local cmd=specs[name].command
+      if not cmd then activate(name)
+      elseif not lifecycle[name] then
+        local function lazy(args)
+          transaction({},function()
+            activate(name)
+            assert(current(commands,cmd) and current(commands,cmd).callback~=lazy,"missing command "..cmd)
+          end)
+          r.commands.run(cmd,args)
+        end
+        r._with_owner(name,r.commands.add,cmd,lazy)
+      end
+    end
+  end)
+end
+r.hooks.add("editor_exit","api.teardown",function()
+  for name,entry in pairs(lifecycle) do
+    if entry.teardown then pcall(r._with_owner,name,invoke,entry.teardown) end
+  end
+end)
+
+function r.ui.decorate(id, rows)
+  for _,item in ipairs(rows) do
+    assert(math.type(item.row)=="integer" and item.row>0 and type(item.text)=="string","expected {row,text}")
+  end
+  resource("decorate",{id=id or r.buffer.current(),rows=rows})
+end

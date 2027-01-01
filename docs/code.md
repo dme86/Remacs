@@ -191,11 +191,11 @@ nested braces or multiline definitions. The selection is real: press
 regular Visual selection with **`v`** and cursor motions.
 
 Function boundaries are resolved on demand using [Tree-sitter](https://tree-sitter.github.io/),
-not regex matching or brace counting. The first implementation supports
+using [separately installed parsers](install.md#optional-parsers) for
 Rust, Python, Go, JavaScript/JSX, TypeScript/TSX, C, C++, Java, Bash,
 Lua, Ruby, PHP, C#, and Swift. The innermost surrounding function is
 preferred, including methods and common closures. There is no LSP
-requirement, and parsing runs **only when selecting a function**.
+requirement. Context help can also use an installed parser.
 
 Unsupported file types (including Markdown itself) report a message rather
 than guessing. Embedded languages in Markdown code fences and very large

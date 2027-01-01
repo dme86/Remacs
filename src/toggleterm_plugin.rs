@@ -34,6 +34,36 @@ impl ToggleTermPlugin {
         self.runtime.table("toggleterm")
     }
 
+    pub fn rect(&self, key: &str, cols: u16, rows: usize) -> Option<crate::popup_terminal::Rect> {
+        let fallback = crate::popup_terminal::popup_rect(cols, rows)?;
+        let Ok((pos, w, h)) = self
+            .table()
+            .and_then(|t| t.get::<Function>("layout"))
+            .and_then(|f| f.call::<(String, u16, u16)>(key))
+        else {
+            return Some(fallback);
+        };
+        let rows = rows as u16;
+        let width = (cols as u32 * w.min(100) as u32 / 100).clamp(24, cols as u32) as u16;
+        let height = (rows as u32 * h.min(100) as u32 / 100).clamp(5, rows as u32) as u16;
+        let x = match pos.as_str() {
+            "left" => 0,
+            "right" => cols - width,
+            _ => (cols - width) / 2,
+        };
+        let y = match pos.as_str() {
+            "top" => 0,
+            "bottom" => rows - height,
+            _ => (rows - height) / 2,
+        };
+        Some(crate::popup_terminal::Rect {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+
     pub fn active(&self) -> mlua::Result<Option<String>> {
         self.table()?.get::<Function>("active")?.call(())
     }
@@ -86,6 +116,36 @@ impl ToggleTermPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_and_project_sessions_are_independent() {
+        let first = std::env::current_dir().unwrap();
+        let other = first.join("src");
+        let runtime = LuaRuntime::new(&first).unwrap();
+        let plugin = ToggleTermPlugin::new(runtime.clone()).unwrap();
+        plugin.toggle("shell", &first).unwrap();
+        let top = plugin.rect("shell", 100, 40).unwrap();
+        assert_eq!((top.x, top.y, top.width, top.height), (0, 0, 100, 16));
+        plugin.hide().unwrap();
+        assert!(
+            matches!(plugin.toggle("shell",&other).unwrap(),Action::Open{kind,..} if kind!="shell")
+        );
+        plugin.hide().unwrap();
+        assert!(
+            matches!(plugin.toggle("shell",&first).unwrap(),Action::Show{kind} if kind=="shell")
+        );
+        runtime
+            .eval("require('vimacs.toggleterm').setup{position='bottom',height=25,width=80}")
+            .unwrap();
+        let bottom = plugin.rect("shell", 100, 40).unwrap();
+        assert_eq!(
+            (bottom.x, bottom.y, bottom.width, bottom.height),
+            (10, 30, 80, 10)
+        );
+        assert!(runtime
+            .eval("require('vimacs.toggleterm').setup{width=0}")
+            .is_err());
+    }
 
     #[test]
     fn hot_reload_keeps_active_and_hidden_terminal_sessions() {

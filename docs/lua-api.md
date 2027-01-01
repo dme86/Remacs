@@ -1,10 +1,12 @@
 # Extending Vimacs with Lua
 
 Vimacs runs one persistent Lua 5.4 interpreter per editor session. The bundled
-tree, terminal, LSP and Mason modules, your configuration and your plugins all
+tree, terminal, GitSigns, LSP and Mason modules, your configuration and your plugins all
 share that interpreter and the public `vimacs` API. Loading a plugin does not
 create another interpreter. Lua code can add commands, change keymaps, inspect
 and edit buffers, and react to editor events without recompiling Rust.
+
+See [the plugin guide](api.md) for transactions, UI, async work, lifecycle, locking, LuaLS and tests.
 
 ## Configuration and interactive development
 

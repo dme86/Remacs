@@ -65,7 +65,7 @@ impl LuaRuntime {
         runtime.lua.load(API).set_name("vimacs/api.lua").exec()?;
         runtime.install_loaders()?;
         let mut errors = Vec::new();
-        for name in ["mason", "lsp", "toggleterm", "tree", "defaults"] {
+        for name in ["mason", "lsp", "toggleterm", "tree", "gitsigns", "defaults"] {
             if let Err(error) = runtime.load_module(name, false) {
                 errors.push(format!("{name}: {error}"));
                 let embedded_only: Table = runtime.api()?.get("_embedded_only")?;
@@ -114,6 +114,17 @@ impl LuaRuntime {
                 Ok(result)
             })?,
         )?;
+        let epoch = Instant::now();
+        vimacs.set(
+            "_clock",
+            self.lua
+                .create_function(move |_, ()| Ok(epoch.elapsed().as_secs_f64() * 1000.0))?,
+        )?;
+        vimacs.set(
+            "_sign",
+            self.lua
+                .create_function(|_, t: Table| crate::diff::validate(t))?,
+        )?;
         vimacs.set("fs", filesystem)?;
         self.lua.globals().set("vimacs", vimacs)?;
         Ok(())
@@ -147,6 +158,7 @@ impl LuaRuntime {
             ("lsp", include_str!("../plugins/lsp.lua")),
             ("toggleterm", include_str!("../plugins/toggleterm.lua")),
             ("tree", include_str!("../plugins/tree.lua")),
+            ("gitsigns", include_str!("../plugins/gitsigns.lua")),
             ("defaults", include_str!("../lua/defaults.lua")),
         ] {
             let mut paths = paths.clone();
@@ -180,6 +192,7 @@ impl LuaRuntime {
                     .get::<Function>("_with_owner")?
                     .call((module_name.clone(), chunk))?;
                 let functions: &[&str] = match name {
+                    "gitsigns" => &["setup"],
                     "tree" => &["setup", "on_key", "paste_query", "render"],
                     "toggleterm" => &["binding", "dismiss", "active", "toggle", "hide", "exited"],
                     "lsp" => &["binding", "server_for"],
@@ -527,7 +540,7 @@ fn managed_plugin_root(root: &Path) -> mlua::Result<PathBuf> {
     Ok(root)
 }
 
-fn default_config_dir() -> PathBuf {
+pub fn default_config_dir() -> PathBuf {
     if let Some(path) = std::env::var_os("VIMACS_CONFIG_DIR") {
         return PathBuf::from(path);
     }

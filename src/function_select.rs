@@ -48,24 +48,101 @@ impl TextRange {
 
 fn grammar(path: &Path) -> Option<Language> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    Some(match extension.as_str() {
-        "rs" => tree_sitter_rust::LANGUAGE.into(),
-        "py" | "pyw" => tree_sitter_python::LANGUAGE.into(),
-        "go" => tree_sitter_go::LANGUAGE.into(),
-        "js" | "jsx" | "mjs" | "cjs" => tree_sitter_javascript::LANGUAGE.into(),
-        "ts" | "mts" | "cts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-        "tsx" => tree_sitter_typescript::LANGUAGE_TSX.into(),
-        "c" | "h" => tree_sitter_c::LANGUAGE.into(),
-        "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => tree_sitter_cpp::LANGUAGE.into(),
-        "java" => tree_sitter_java::LANGUAGE.into(),
-        "sh" | "bash" | "zsh" => tree_sitter_bash::LANGUAGE.into(),
-        "lua" => tree_sitter_lua::LANGUAGE.into(),
-        "rb" | "rake" => tree_sitter_ruby::LANGUAGE.into(),
-        "php" => tree_sitter_php::LANGUAGE_PHP.into(),
-        "cs" => tree_sitter_c_sharp::LANGUAGE.into(),
-        "swift" => tree_sitter_swift::LANGUAGE.into(),
+    let name = match extension.as_str() {
+        "rs" => "rust",
+        "py" | "pyw" => "python",
+        "go" => "go",
+        "js" | "jsx" | "mjs" | "cjs" => "javascript",
+        "ts" | "mts" | "cts" => "typescript",
+        "tsx" => "tsx",
+        "c" | "h" => "c",
+        "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
+        "java" => "java",
+        "sh" | "bash" | "zsh" => "bash",
+        "lua" => "lua",
+        "rb" | "rake" => "ruby",
+        "php" => "php",
+        "cs" => "c_sharp",
+        "swift" => "swift",
         _ => return None,
-    })
+    };
+    #[cfg(not(test))]
+    {
+        dynamic(name)
+    }
+    #[cfg(test)]
+    {
+        Some(match name {
+            "rust" => tree_sitter_rust::LANGUAGE.into(),
+            "python" => tree_sitter_python::LANGUAGE.into(),
+            "go" => tree_sitter_go::LANGUAGE.into(),
+            "javascript" => tree_sitter_javascript::LANGUAGE.into(),
+            "typescript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            "tsx" => tree_sitter_typescript::LANGUAGE_TSX.into(),
+            "c" => tree_sitter_c::LANGUAGE.into(),
+            "cpp" => tree_sitter_cpp::LANGUAGE.into(),
+            "java" => tree_sitter_java::LANGUAGE.into(),
+            "bash" => tree_sitter_bash::LANGUAGE.into(),
+            "lua" => tree_sitter_lua::LANGUAGE.into(),
+            "ruby" => tree_sitter_ruby::LANGUAGE.into(),
+            "php" => tree_sitter_php::LANGUAGE_PHP.into(),
+            "c_sharp" => tree_sitter_c_sharp::LANGUAGE.into(),
+            "swift" => tree_sitter_swift::LANGUAGE.into(),
+            _ => return None,
+        })
+    }
+}
+
+pub fn dynamic(name: &str) -> Option<Language> {
+    use std::{
+        ffi::CString,
+        os::unix::ffi::OsStrExt,
+        sync::{Mutex, OnceLock},
+    };
+    static LANGUAGES: OnceLock<Mutex<std::collections::HashMap<String, Language>>> =
+        OnceLock::new();
+    if name.is_empty() || !name.bytes().all(|c| c.is_ascii_lowercase() || c == b'_') {
+        return None;
+    }
+    let mut cache = LANGUAGES.get_or_init(Default::default).lock().ok()?;
+    if let Some(lang) = cache.get(name) {
+        return Some(lang.clone());
+    }
+    let path = crate::lua_runtime::default_config_dir()
+        .join("parsers")
+        .join(format!("{name}.so"));
+    if !path.is_absolute() || !path.is_file() {
+        return None;
+    }
+    let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let symbol = CString::new(format!("tree_sitter_{name}")).ok()?;
+    // Trusted native code only. A Language and its Trees retain pointers to
+    // static grammar tables, so successful handles stay mapped until exit.
+    unsafe {
+        let handle = libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+        if handle.is_null() {
+            return None;
+        }
+        let ptr = libc::dlsym(handle, symbol.as_ptr());
+        if ptr.is_null() {
+            libc::dlclose(handle);
+            return None;
+        }
+        let entry =
+            std::mem::transmute::<*mut libc::c_void, unsafe extern "C" fn() -> *const ()>(ptr);
+        if entry().is_null() {
+            libc::dlclose(handle);
+            return None;
+        }
+        let lang = Language::new(tree_sitter_language::LanguageFn::from_raw(entry));
+        if Parser::new().set_language(&lang).is_err() {
+            drop(lang);
+            libc::dlclose(handle);
+            return None;
+        }
+        cache.insert(name.to_owned(), lang.clone());
+        Some(lang)
+    }
 }
 
 fn function_kind(kind: &str) -> bool {
@@ -277,7 +354,9 @@ pub fn around_function(doc: &Document) -> Result<Option<TextRange>, String> {
         return Err("Function selection needs a filename to detect the language".into());
     };
     let Some(language) = grammar(path) else {
-        return Err("No Tree-sitter function grammar for this file type yet".into());
+        return Err(
+            "Missing Tree-sitter grammar or unsupported file type (see make parsers)".into(),
+        );
     };
     // Parse on demand. Don't temporarily block editing on enormous files.
     let source = doc

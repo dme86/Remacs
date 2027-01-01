@@ -1,0 +1,540 @@
+//! Compare bounded in-memory snapshots against local Git blobs off the UI thread.
+use super::*;
+use mlua::Table;
+use similar::{DiffTag, TextDiff};
+use std::process::Command;
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+
+const LIMIT: usize = 1024 * 1024;
+const REFRESH: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Add,
+    Change,
+    Delete,
+    TopDelete,
+    ChangeDelete,
+    Untracked,
+}
+
+#[derive(Clone, Copy)]
+struct Sign {
+    glyph: char,
+    color: Color,
+}
+
+pub fn validate(t: Table) -> mlua::Result<()> {
+    sign(t).map(drop)
+}
+fn sign(t: Table) -> mlua::Result<Sign> {
+    let glyph = t
+        .get::<String>("glyph")?
+        .parse::<char>()
+        .ok()
+        .filter(|ch| ch.width() == Some(1))
+        .ok_or_else(|| mlua::Error::external("expected one single-cell glyph"))?;
+    let [r, g, b] = number_style::parse_rgb(&t.get::<String>("color")?)
+        .ok_or_else(|| mlua::Error::external("expected #RRGGBB"))?;
+    Ok(Sign {
+        glyph,
+        color: Color::Rgb { r, g, b },
+    })
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Changes {
+    rows: Vec<Option<Kind>>,
+    hunks: Vec<usize>,
+}
+
+fn compare(old: &str, new: &str) -> Changes {
+    let mut changes = Changes::default();
+    if old == new {
+        return changes;
+    }
+    let old = old.replace("\r\n", "\n");
+    let new = new.replace("\r\n", "\n");
+    if old == new {
+        return changes;
+    }
+    let old: Vec<_> = old.split_inclusive('\n').collect();
+    let new: Vec<_> = new.split_inclusive('\n').collect();
+    let diff = TextDiff::configure()
+        .timeout(Duration::from_millis(150))
+        .diff_slices(&old, &new);
+    changes.rows.resize(new.len().max(1), None);
+    for op in diff.ops() {
+        let (tag, before, after) = op.as_tag_tuple();
+        if tag == DiffTag::Equal {
+            continue;
+        }
+        if after.is_empty() {
+            let row = after.start.saturating_sub(1);
+            changes.hunks.push(row);
+            changes.rows[row] = Some(if row == 0 && after.start == 0 {
+                Kind::TopDelete
+            } else {
+                Kind::Delete
+            });
+        } else {
+            changes.hunks.push(after.start);
+            for (offset, row) in after.clone().enumerate() {
+                changes.rows[row] = Some(if offset >= before.len() {
+                    Kind::Add
+                } else if before.len() > after.len() && row + 1 == after.end {
+                    Kind::ChangeDelete
+                } else {
+                    Kind::Change
+                });
+            }
+        }
+    }
+    changes
+}
+
+enum Base {
+    Blob(String),
+    New,
+    Skip,
+}
+
+fn baseline(path: &Path, head: bool) -> Option<Base> {
+    let dir = path.parent()?;
+    let name = path.file_name()?.to_str()?;
+    if path.is_symlink() || !dir.ancestors().any(|d| d.join(".git").exists()) {
+        return None;
+    }
+    let git = |args: &[&str]| {
+        let result = Command::new("git")
+            .current_dir(dir)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .args(["--literal-pathspecs", "--no-pager"])
+            .args(args)
+            .output()
+            .ok()?;
+        result.status.success().then_some(result.stdout)
+    };
+    let spec = format!("{}:./{name}", if head { "HEAD" } else { "" });
+    if let Some(size) = git(&["cat-file", "-s", &spec]) {
+        if std::str::from_utf8(&size)
+            .ok()?
+            .trim()
+            .parse::<usize>()
+            .ok()?
+            > LIMIT
+        {
+            return None;
+        }
+        let data = git(&["cat-file", "blob", &spec])?;
+        if data.contains(&0) {
+            return None;
+        }
+        return Some(Base::Blob(String::from_utf8(data).ok()?));
+    }
+    // A missing blob may also mean an ignored file, missing Git, or no repository.
+    if !path.exists() {
+        let status = Command::new("git")
+            .current_dir(dir)
+            .args(["check-ignore", "-q", "--", name])
+            .status()
+            .ok()?;
+        return (status.code() == Some(1)).then_some(Base::New);
+    }
+    if !git(&[
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        "--",
+        name,
+    ])?
+    .is_empty()
+    {
+        return Some(Base::New);
+    }
+    if head && !git(&["ls-files", "--cached", "-z", "--", name])?.is_empty() {
+        return Some(Base::Blob(String::new()));
+    }
+    None
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Snapshot {
+    id: u64,
+    path: PathBuf,
+    revision: u64,
+}
+struct ResultSet {
+    key: Snapshot,
+    base: Arc<Base>,
+    changes: Changes,
+    checked: Instant,
+}
+#[derive(Default)]
+pub(super) struct State {
+    notes: std::collections::BTreeMap<(String, u64), HashMap<usize, String>>,
+    source: Option<(String, bool)>,
+    layers: std::collections::BTreeMap<(String, u64), HashMap<usize, Sign>>,
+    pending: Option<Receiver<ResultSet>>,
+    views: HashMap<u64, ResultSet>,
+    waiting: HashMap<u64, (u64, Instant)>,
+}
+
+impl State {
+    pub fn note(&self, id: u64, row: usize, width: usize) -> String {
+        if width < 2 {
+            return String::new();
+        }
+        let mut out = String::new();
+        for ((_, buffer), lines) in &self.notes {
+            if *buffer == id {
+                if let Some(text) = lines.get(&row) {
+                    out.push_str("  ");
+                    out.push_str(text);
+                }
+            }
+        }
+        if out.is_empty() {
+            return out;
+        }
+        fit_cells(&out, width).trim_end().to_owned()
+    }
+    pub fn saved(&mut self, id: u64) {
+        if let Some(view) = self.views.get_mut(&id) {
+            view.checked = Instant::now() - REFRESH;
+        }
+        self.pending = None;
+    }
+
+    pub fn paint(&self, out: &mut impl Write, id: u64, row: usize) -> io::Result<()> {
+        if let Some(sign) = self
+            .layers
+            .iter()
+            .rev()
+            .filter(|((_, buffer), _)| *buffer == id)
+            .find_map(|(_, lines)| lines.get(&row))
+        {
+            // Reuse the last padding cell after the diagnostic marker.
+            queue!(
+                out,
+                crossterm::cursor::MoveLeft(1),
+                SetBackgroundColor(GUTTER_BG),
+                SetForegroundColor(sign.color),
+                Print(sign.glyph),
+                ResetColor
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl Editor {
+    pub(super) fn gutter(&mut self, action: Table) -> mlua::Result<()> {
+        let owner = action.get::<String>("owner")?;
+        match action.get::<String>("kind")?.as_str() {
+            "decorate" => {
+                let id = action.get::<u64>("id")?;
+                let mut notes = HashMap::new();
+                for item in action.get::<Table>("rows")?.sequence_values::<Table>() {
+                    let item = item?;
+                    let row = item.get::<usize>("row")?.saturating_sub(1);
+                    let text = item
+                        .get::<String>("text")?
+                        .chars()
+                        .filter(|ch| !ch.is_control())
+                        .take(512)
+                        .collect();
+                    notes.insert(row, text);
+                }
+                self.signs.notes.insert((owner, id), notes);
+            }
+            "diff" => {
+                self.signs.source = Some((owner, action.get::<String>("base")? == "head"));
+                self.signs.views.clear();
+                self.signs.pending = None;
+            }
+            "clear" | "release" => {
+                self.signs.notes.retain(|(who, _), _| who != &owner);
+                self.signs.layers.retain(|(who, _), _| who != &owner);
+                if self
+                    .signs
+                    .source
+                    .as_ref()
+                    .is_some_and(|(who, _)| who == &owner)
+                {
+                    self.signs.source = None;
+                    self.signs.views.clear();
+                    self.signs.pending = None;
+                }
+            }
+            _ => {
+                let id = action.get::<u64>("id")?;
+                let mut lines = HashMap::new();
+                for item in action.get::<Table>("rows")?.sequence_values::<Table>() {
+                    let item = item?;
+                    let first = item.get::<usize>("row")?.saturating_sub(1);
+                    let end = item
+                        .get::<Option<usize>>("last")?
+                        .unwrap_or(first.saturating_add(1));
+                    let style = sign(item)?;
+                    if lines.len().saturating_add(end.saturating_sub(first)) > 50000 {
+                        return Err(mlua::Error::external("gutter row limit"));
+                    }
+                    for row in first..end {
+                        lines.insert(row, style);
+                    }
+                }
+                self.signs.layers.insert((owner, id), lines);
+            }
+        }
+        self.repaint_signs();
+        Ok(())
+    }
+
+    fn repaint_signs(&mut self) {
+        self.screen.lines.fill_with(|| None);
+        self.screen.window_render.invalidate_all();
+    }
+
+    pub(super) fn poll_signs(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        self.signs
+            .notes
+            .retain(|(_, id), _| self.buffer_ids.contains(id));
+        self.signs
+            .layers
+            .retain(|(_, id), _| self.buffer_ids.contains(id));
+        let Some((_, head)) = self.signs.source.clone() else {
+            return;
+        };
+        if let Some(rx) = &self.signs.pending {
+            let result = rx.try_recv();
+            if matches!(result, Err(TryRecvError::Empty)) {
+                return;
+            }
+            self.signs.pending = None;
+            if let Ok(result) = result {
+                let id = result.key.id;
+                if let Some(i) = self.buffer_ids.iter().position(|v| *v == id) {
+                    let doc = self.slot_doc(i);
+                    if doc.revision == result.key.revision
+                        && doc.path.as_ref() == Some(&result.key.path)
+                    {
+                        let changed =
+                            self.signs.views.get(&id).map(|v| &v.changes) != Some(&result.changes);
+                        if changed {
+                            let lua = self.lua.lua().clone();
+                            self.emit_lua("diff", |event| {
+                                event.set("id", id)?;
+                                event.set(
+                                    "hunks",
+                                    lua.create_sequence_from(
+                                        result.changes.hunks.iter().map(|r| r + 1),
+                                    )?,
+                                )?;
+                                let ranges = lua.create_table()?;
+                                let rows = &result.changes.rows;
+                                let mut i = 0;
+                                while i < rows.len() {
+                                    let start = i;
+                                    let kind = rows[i];
+                                    while i < rows.len() && rows[i] == kind {
+                                        i += 1;
+                                    }
+                                    if let Some(k) = kind {
+                                        let t = lua.create_table()?;
+                                        t.set("row", start + 1)?;
+                                        t.set("last", i)?;
+                                        t.set("kind", format!("{k:?}").to_lowercase())?;
+                                        ranges.push(t)?;
+                                    }
+                                }
+                                event.set("ranges", ranges)
+                            });
+                        }
+                        self.signs.views.insert(id, result);
+                        if changed {
+                            self.drain_lua_actions();
+                        }
+                    }
+                }
+            }
+        }
+        let visible: Vec<_> = self
+            .windows
+            .iter()
+            .map(|w| w.buffer_id)
+            .chain([self.buffer_ids[self.active_slot]])
+            .collect();
+        self.signs.views.retain(|id, _| visible.contains(id));
+        self.signs.waiting.retain(|id, _| visible.contains(id));
+        for id in visible {
+            let Some(i) = self.buffer_ids.iter().position(|v| *v == id) else {
+                continue;
+            };
+            let doc = self.slot_doc(i);
+            let Some(path) = doc.path.clone() else {
+                continue;
+            };
+            let revision = doc.revision;
+            let previous = self.signs.views.get(&id).filter(|r| r.key.path == path);
+            let cached = previous.filter(|r| r.checked.elapsed() < REFRESH);
+            if cached.is_some_and(|r| r.key.revision == revision) {
+                continue;
+            }
+            let base = cached.map(|r| (r.base.clone(), r.checked));
+            let wait = self
+                .signs
+                .waiting
+                .entry(id)
+                .or_insert((revision, Instant::now()));
+            if wait.0 != revision {
+                *wait = (revision, Instant::now());
+            }
+            if wait.1.elapsed() < Duration::from_millis(140) {
+                continue;
+            }
+            let doc = self.slot_doc(i);
+            let text = (doc.lines.len() <= 50000
+                && doc.lines.iter().map(Vec::len).sum::<usize>() <= LIMIT)
+                .then(|| doc.lsp_text());
+            let (tx, rx) = mpsc::channel();
+            let key = Snapshot { id, path, revision };
+            self.signs.pending = Some(rx);
+            std::thread::spawn(move || {
+                let (base, checked) = base.unwrap_or_else(|| {
+                    let data = if text.is_none() {
+                        Base::Skip
+                    } else {
+                        let absolute =
+                            std::path::absolute(&key.path).unwrap_or_else(|_| key.path.clone());
+                        baseline(&absolute, head).unwrap_or(Base::Skip)
+                    };
+                    (Arc::new(data), Instant::now())
+                });
+                let changes = match (&*base, text.as_deref().filter(|s| s.len() <= LIMIT)) {
+                    (Base::Blob(old), Some(text)) => compare(old, text),
+                    (Base::New, Some(text)) => Changes {
+                        rows: vec![Some(Kind::Untracked); text.lines().count().max(1)],
+                        hunks: vec![0],
+                    },
+                    _ => Changes::default(),
+                };
+                let _ = tx.send(ResultSet {
+                    key,
+                    base,
+                    checked,
+                    changes,
+                });
+            });
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Kind::*;
+
+    #[test]
+    fn signs_follow_new_rows_and_deletions_attach_to_the_boundary() {
+        assert_eq!(compare("a\nb\n", "a\r\nb\r\n"), Changes::default());
+        assert_eq!(
+            compare("a\nb\n", "a\nx\ny\n").rows,
+            [None, Some(Change), Some(Add)]
+        );
+        assert_eq!(compare("a\nb\n", "b\n").rows, [Some(TopDelete)]);
+        assert_eq!(compare("a\nb\n", "a\n").rows, [Some(Delete)]);
+        assert_eq!(compare("a\nb\n", "c\n").rows, [Some(ChangeDelete)]);
+        assert_eq!(compare("a\n", "").rows, [Some(TopDelete)]);
+        assert_eq!(compare("", "a\nb\n").rows, [Some(Add), Some(Add)]);
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.name=Vimacs Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    fn wait(e: &mut Editor) {
+        let start = Instant::now();
+        let id = e.buffer_ids[e.active_slot];
+        loop {
+            e.poll_signs();
+            if e.signs
+                .views
+                .get(&id)
+                .is_some_and(|v| v.key.revision == e.doc.revision && v.checked.elapsed() < REFRESH)
+            {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(8), "No Git result");
+            std::thread::sleep(Duration::from_millis(12));
+        }
+    }
+
+    #[test]
+    fn index_head_unsaved_edits_navigation_and_custom_glyphs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("nested folder");
+        std::fs::create_dir(&dir).unwrap();
+        git(tmp.path(), &["init", "-q"]);
+        let file = dir.join("a [1].txt");
+        std::fs::write(&file, "one\ntwo\nthree\nfour\n").unwrap();
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-qm", "fixture"]);
+        std::fs::write(&file, "one\nchanged\nthree\nfour\n").unwrap();
+        git(&dir, &["add", "."]);
+        let mut e = Editor::new(Document::open(file).unwrap());
+        e.command("lua require('vimacs.gitsigns').setup({add={glyph='+',color='#11CC44'}})");
+        e.doc.row = 4;
+        e.doc.insert('x');
+        wait(&mut e);
+        let id = e.buffer_ids[e.active_slot];
+        assert_eq!(e.signs.views[&id].changes.hunks, [4]);
+        let mut out = Vec::new();
+        e.draw_at(&mut out, 100, 20).unwrap();
+        let mut term = vt100::Parser::new(20u16.try_into().unwrap(), 100u16.try_into().unwrap(), 0);
+        term.process(&out);
+        assert_eq!(term.screen().cell(4, 3).unwrap().contents(), "+");
+        e.command("gitsigns head");
+        wait(&mut e);
+        assert_eq!(e.signs.views[&id].changes.hunks, [1, 4]);
+        for (keys, row) in [("[c", 1), ("]c", 4), ("]c", 1)] {
+            for ch in keys.chars() {
+                e.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE), 18);
+            }
+            assert_eq!(e.doc.row, row);
+        }
+        e.command("gitsigns off");
+        assert!(e.signs.views.is_empty());
+    }
+
+    #[test]
+    fn ignored_and_untracked_are_distinguished() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.txt");
+        std::fs::write(&path, "hello").unwrap();
+        assert!(baseline(&path, false).is_none());
+        git(dir.path(), &["init", "-q"]);
+        assert!(matches!(baseline(&path, false), Some(Base::New)));
+        std::fs::write(dir.path().join(".gitignore"), "sample.txt\n").unwrap();
+        assert!(baseline(&path, false).is_none());
+    }
+}

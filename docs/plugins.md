@@ -19,7 +19,7 @@ Try `:leader ,` and then press **,** **f** **f** to open the file prompt.
 Press **Esc** to cancel. Use `:leader space` to restore the default.
 For persistent settings, see the [Lua guide](lua-api.md).
 
-`:plugins` lists the bundled Mason, LSP, toggleterm and tree modules alongside
+`:plugins` lists the bundled Mason, LSP, GitSigns, toggleterm and tree modules alongside
 registered Git plugins. Enter opens the indicated command for a bundled module
 or installs a registered plugin. Bundled defaults ship with Vimacs and update
 with the editor. No remote catalog is fetched. Register a trusted external

@@ -58,3 +58,7 @@ check-update upgrade:
 	bin="$$DESTDIR$$PREFIX/bin/vimacs"; \
 	test -x "$$bin" || { echo "Run make install first." >&2; exit 1; }; \
 	"$$bin" --$@
+
+.PHONY: parsers
+parsers:
+	python3 scripts/parsers.py $(LANGS)

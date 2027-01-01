@@ -34,6 +34,7 @@ jobs:
           make install PREFIX=/usr DESTDIR="$RUNNER_TEMP/stage"
           binary="$RUNNER_TEMP/stage/usr/bin/vimacs"
           "$binary" --version
+          "$binary" --headless tests/api.lua
           python3 tests/clipboard_smoke.py "$binary"
       - name: Verify native macOS yanks with pbpaste
         if: runner.os == 'macOS'

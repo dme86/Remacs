@@ -5,11 +5,12 @@ use mlua::Table;
 use plugin_manager::{Event as PluginEvent, Spec};
 
 const HELP: &str = "Plugins: Enter open/install · Ctrl+U update · Ctrl+R check · Ctrl+S sync";
-const BUNDLED: [(&str, &str); 4] = [
+const BUNDLED: [(&str, &str); 5] = [
     ("mason", "mason"),
     ("lsp", "diagnostics"),
     ("toggleterm", "terminal"),
     ("tree", "tree"),
+    ("gitsigns", "gitsigns"),
 ];
 
 fn bundled_matches(query: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -75,8 +76,17 @@ impl Editor {
 
     pub(super) fn load_managed_plugins(&mut self) {
         let mut installed = self.managed_plugins.installed();
-        installed.sort_by(|a, b| a.name.cmp(&b.name));
         self.plugin_load_errors.clear();
+        let dependencies = match plugin_lock::resolve(self.lua.config_dir(), &mut installed) {
+            Ok(deps) => deps,
+            Err(error) => {
+                self.message = format!("Plugin lock: {error}");
+                for plugin in installed {
+                    self.plugin_load_errors.insert(plugin.name, error.clone());
+                }
+                return;
+            }
+        };
         for plugin in &installed {
             if let Err(error) = self.lua.register_managed_plugin_path(&plugin.root) {
                 self.plugin_load_errors
@@ -84,6 +94,14 @@ impl Editor {
             }
         }
         for plugin in installed {
+            if dependencies
+                .get(&plugin.name)
+                .is_some_and(|deps| deps.iter().any(|d| self.plugin_load_errors.contains_key(d)))
+            {
+                self.plugin_load_errors
+                    .insert(plugin.name, "dependency failed to load".into());
+                continue;
+            }
             if self.plugin_load_errors.contains_key(&plugin.name) {
                 continue;
             }
@@ -419,7 +437,7 @@ mod tests {
 
         editor.command("plugins");
         let view = editor.plugin_view().unwrap();
-        assert_eq!((view.total_matches, view.scanned, view.selected), (4, 4, 1));
+        assert_eq!((view.total_matches, view.scanned, view.selected), (5, 5, 1));
         terminal.process(&frame(&mut editor));
         let visible = terminal.screen().contents();
         assert!(visible.contains("PLUGINS"));

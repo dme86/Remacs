@@ -6,7 +6,7 @@ Press **Ctrl+T** and run `pwd` to see the project directory. Press **Ctrl+T** ag
 
 Vimacs bundles **`plugins/toggleterm.lua`**, inspired by the configuration
 in `dme86/neovim/lua/plugins/toggleterm.lua`. Unlike a shell command that
-takes over the whole screen, it opens a centered popup with a real interactive
+takes over the whole screen, it opens a configurable overlay with a real interactive
 PTY, an ANSI/VT100 renderer and a curved border.
 
 - **`SPC g`** opens **LazyGit** in the current project's Git root.
@@ -30,3 +30,50 @@ Terminal output is buffered in a bounded channel; Rust repaints only changed
 popup lines and restores the editor after the popup closes. The terminal
 is deliberately separate from Vimacs' file buffers and doesn't alter or
 automatically save modified documents. Restarting Vimacs ends its PTY sessions.
+
+## Drop-down layout and project sessions
+
+The shell opens at the top at 40% height. Try `:terminal bottom 35` or
+`:terminal float 75 90`. The two numbers are height and width in percent.
+The layout remains in effect for the session. To keep it across launches,
+add this to `init.lua`.
+
+```lua
+require("vimacs.toggleterm").setup {
+  position = "top", -- top, bottom, left, right, float
+  height = 40,
+  width = 100,
+}
+```
+
+For a side terminal, try `position="right", width=45, height=100`.
+The overlay needs at least 54 columns and 14 editor rows. Resizing the
+terminal resizes the PTY. LazyGit keeps its own centered layout.
+
+Each project keeps a separate shell. Vimacs looks for a Git root first,
+then Cargo.toml, go.mod or package.json, then the file's directory. A shell
+you leave running in project A is still there when you return from project B.
+
+## Changes beside the line numbers
+
+GitSigns compares unsaved text against the index. Use `:gitsigns head`
+to include staged changes and `:gitsigns index` to switch back. Move with
+`]c` and `[c`. Use `:gitsigns refresh` after staging externally or wait for
+the periodic check. `:gitsigns toggle` hides or restores signs.
+
+```lua
+require("vimacs.gitsigns").setup {
+  enabled = true, base = "index",
+  add          = { glyph = "▎", color = "#98C379" },
+  change       = { glyph = "┃", color = "#61AFEF" },
+  delete       = { glyph = "▁", color = "#E06C75" },
+  topdelete    = { glyph = "▔", color = "#E06C75" },
+  changedelete = { glyph = "≋", color = "#D19A66" },
+  untracked    = { glyph = "┆", color = "#56B6C2" },
+}
+```
+
+Override only the fields you need. A deletion attaches to the preceding
+line or the top of the file. Ignored files, binary blobs and large inputs
+(over 1 MiB or 50,000 buffer lines) are skipped. The [plugin guide](api.md)
+shows how to build your own gutter layer.

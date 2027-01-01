@@ -114,6 +114,8 @@ impl Editor {
                     syntax,
                     pane,
                     View {
+                        signs: &self.signs,
+                        buffer_id,
                         number_style: self.number_style,
                         diagnostics: self.lsp.diagnostics(doc),
                         rect: *rect,
@@ -155,6 +157,8 @@ fn visible_origin(origin: usize, cursor: usize, size: usize) -> usize {
 }
 
 struct View<'a> {
+    signs: &'a diff::State,
+    buffer_id: u64,
     number_style: number_style::NumberStyle,
     diagnostics: &'a [lsp::Diagnostic],
     rect: PaneRect,
@@ -175,6 +179,8 @@ fn paint_pane(
     view: View<'_>,
 ) -> io::Result<Vec<usize>> {
     let View {
+        signs,
+        buffer_id,
         number_style,
         diagnostics,
         rect,
@@ -217,6 +223,7 @@ fn paint_pane(
         if gutter > 0 {
             queue!(output, MoveTo(rect.x as u16, y as u16),)?;
             number_style.paint(output, &number, active, diagnostic_color)?;
+            signs.paint(output, buffer_id, index)?;
         }
         if paint {
             queue!(
@@ -239,6 +246,11 @@ fn paint_pane(
                     used = UnicodeWidthStr::width(text.as_str());
                     queue!(output, Print(text))?;
                 }
+            }
+            let note = signs.note(buffer_id, index, text_width.saturating_sub(used));
+            if !note.is_empty() {
+                used += UnicodeWidthStr::width(note.as_str());
+                queue!(output, SetForegroundColor(Color::DarkGrey), Print(note))?;
             }
             // Clear only this pane: erase-to-EOL would destroy its neighbours.
             queue!(

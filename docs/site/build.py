@@ -15,7 +15,8 @@ repo = "https://github.com/dme86/vimacs"
 groups = {
     "Start here": ["index", "install", "first-file"],
     "Everyday editing": ["editing", "files", "markdown", "code", "servers", "terminal", "plugins"],
-    "Reference": ["keys", "lua-api", "development", "releases"],
+    "Plugin development": ["api", "lua-api"],
+    "Reference": ["keys", "development", "releases"],
 }
 names = [name for group in groups.values() for name in group]
 pages = {name: (docs / (name + ".md")).read_text() for name in names}

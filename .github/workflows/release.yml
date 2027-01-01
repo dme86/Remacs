@@ -69,7 +69,13 @@ jobs:
           binary="target/release/$NAME"
           test "$("$binary" --version)" = "$NAME ${TAG#v}"
           python3 tests/upgrade_smoke.py "$binary" "$TARGET"
+          export VIMACS_CONFIG_DIR="$RUNNER_TEMP/vimacs"
+          python3 scripts/parsers.py
+          for grammar in "$VIMACS_CONFIG_DIR"/parsers/*.so; do
+            "$binary" --check-parser "$(basename "$grammar" .so)"
+          done
           mkdir dist
+          tar -C "$VIMACS_CONFIG_DIR" -czf "dist/$NAME-parsers-$TAG-$TARGET.tar.gz" parsers
           cp "$binary" "dist/$NAME-$TAG-$TARGET"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -98,6 +104,7 @@ jobs:
         working-directory: dist
         run: |
           files=("$NAME-$TAG-"{x86_64,aarch64}-{unknown-linux-gnu,apple-darwin})
+          files+=("$NAME-parsers-$TAG-"*.tar.gz)
           sha256sum "${files[@]}" > SHA256SUMS
           flags=()
           if [[ "$TAG" == *-rc.* ]]; then flags+=(--prerelease --latest=false); fi

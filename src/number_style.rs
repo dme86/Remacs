@@ -17,7 +17,7 @@ impl Default for NumberStyle {
     }
 }
 
-fn parse_rgb(value: &str) -> Option<[u8; 3]> {
+pub(super) fn parse_rgb(value: &str) -> Option<[u8; 3]> {
     let hex = value.strip_prefix('#').unwrap_or(value);
     if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;

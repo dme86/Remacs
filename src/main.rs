@@ -6,8 +6,10 @@ mod command_panel;
 mod completion;
 mod completion_ui;
 mod diagnostics;
+mod diff;
 mod document;
 mod editor_lua;
+mod extensions;
 mod file_preview;
 mod finder_ui;
 mod function_select;
@@ -21,6 +23,7 @@ mod markdown;
 mod mason;
 mod mason_plugin;
 mod number_style;
+mod plugin_lock;
 mod plugin_manager;
 #[cfg(test)]
 mod plugin_tests;
@@ -70,9 +73,7 @@ use lua_runtime::LuaRuntime;
 use mason::{Event as MasonEvent, Manager as MasonManager};
 use mason_plugin::MasonPlugin;
 use plugins::{FinderView, TreeAction, TreePlugin};
-use popup_terminal::{
-    popup_rect as terminal_rect, PopupCache as TerminalPopupCache, Session as TerminalSession,
-};
+use popup_terminal::{PopupCache as TerminalPopupCache, Session as TerminalSession};
 use syntax::{Span, SyntaxEngine};
 use toggleterm_plugin::{Action as TerminalAction, ToggleTermPlugin};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -360,6 +361,8 @@ struct Editor {
     sequence: Sequence,
     count: Option<usize>,
     prompt: Option<Prompt>,
+    extensions: extensions::Resources,
+    signs: diff::State,
     number_style: number_style::NumberStyle,
     popups: popups::Settings,
     command_names: Vec<String>,
@@ -449,6 +452,8 @@ impl Editor {
             sequence: Sequence::None,
             count: None,
             prompt: None,
+            extensions: Default::default(),
+            signs: Default::default(),
             number_style: number_style::NumberStyle::default(),
             popups: popups::Settings::default(),
             command_names: Vec::new(),
@@ -488,7 +493,10 @@ impl Editor {
                 title,
             } => {
                 let (cols, rows) = terminal::size().unwrap_or((100, 35));
-                let Some(rect) = terminal_rect(cols, rows.saturating_sub(2) as usize) else {
+                let Some(rect) = self
+                    .toggleterm
+                    .rect(&kind, cols, rows.saturating_sub(2) as usize)
+                else {
                     let _ = self.with_lua(10, |_| self.toggleterm.exited(&kind));
                     self.message = "Terminal is too small for the floating popup".into();
                     return;
@@ -2008,6 +2016,9 @@ impl Editor {
     /// Bracketed paste arrives as one event instead of a stream of hotkeys.
     /// In Insert mode this is one undoable edit, even with multiline Unicode.
     fn pasted(&mut self, text: &str) {
+        if self.extensions.visible() {
+            return;
+        }
         if self.lsp.cancel_tools() {
             self.message = "LSP request cancelled".into();
         }
@@ -2264,6 +2275,7 @@ impl Editor {
                 if let Some(path) = self.doc.path.as_ref() {
                     self.lsp.saved(path, self.doc.revision);
                 }
+                self.signs.saved(self.buffer_ids[self.active_slot]);
                 self.lua_saved.push(self.buffer_ids[self.active_slot]);
                 self.message = "File saved".into();
                 true
@@ -2300,6 +2312,7 @@ impl Editor {
                     if let Some(path) = doc.path.as_ref() {
                         self.lsp.saved(path, doc.revision);
                     }
+                    self.signs.saved(id);
                     saved_ids.push(id);
                 }
                 Err(error) => {
@@ -2389,6 +2402,7 @@ impl Editor {
         names.extend(["lua", "luafile", "reload"].map(String::from));
         for (root, options) in [
             ("plugins", "add check install remove sync update"),
+            ("gitsigns", "on off toggle index head refresh next prev"),
             ("numberstyle", "bold color reset"),
             ("numberstyle bold", "on off"),
             ("numberstyle color", "default"),
@@ -2606,6 +2620,9 @@ impl Editor {
     }
 
     fn key(&mut self, key: KeyEvent, page_height: usize) {
+        if self.extension_key(key) {
+            return;
+        }
         if self.lsp.cancel_tools() {
             self.message = "LSP request cancelled".into();
         }
@@ -3110,7 +3127,7 @@ impl Editor {
         let popup_rect = active_terminal
             .as_ref()
             .filter(|kind| self.terminals.contains_key(kind.as_str()))
-            .and_then(|_| terminal_rect(cols, height));
+            .and_then(|key| self.toggleterm.rect(key, cols, height));
         if let Some(old) = self.screen.terminal.set_rect(popup_rect) {
             self.screen.preview.clear();
             // Repaint only the previously covered region when hiding.
@@ -3337,6 +3354,8 @@ impl Editor {
                 queue!(output, MoveTo(pane_x as u16, y as u16),)?;
                 self.number_style
                     .paint(output, &number, active, diagnostic_color)?;
+                self.signs
+                    .paint(output, self.buffer_ids[self.active_slot], index)?;
                 self.screen
                     .finder
                     .invalidate_underpaint(pane_x, y, gutter_width);
@@ -3394,6 +3413,15 @@ impl Editor {
                         visible_width = UnicodeWidthStr::width(text.as_str());
                         queue!(output, Print(text))?;
                     }
+                }
+                let note = self.signs.note(
+                    self.buffer_ids[self.active_slot],
+                    index,
+                    text_width.saturating_sub(visible_width),
+                );
+                if !note.is_empty() {
+                    visible_width += UnicodeWidthStr::width(note.as_str());
+                    queue!(output, SetForegroundColor(Color::DarkGrey), Print(note))?;
                 }
                 if active || line_selected {
                     // Fill to the right edge without clearing the terminal.
@@ -3526,7 +3554,7 @@ impl Editor {
             } else {
                 String::new()
             };
-            let plugin_hint = self.plugin_status_hint();
+            let plugin_hint = self.plugin_status_hint() + &self.extensions.status();
             let issues = diagnostics::summary(self.lsp.diagnostics(&self.doc));
             let hint = self.context_hint();
             let status = format!(
@@ -3796,6 +3824,7 @@ impl Editor {
                 Show
             )?;
         }
+        self.extensions.paint(output, cols, rows)?;
         self.screen.size = Some((cols, rows - u16::from(show_buffers)));
         self.screen.origin = Some((self.scroll_row, self.scroll_col));
         self.screen.syntax_enabled = Some(self.syntax.enabled());
@@ -4111,15 +4140,53 @@ fn main() -> io::Result<()> {
     let mut args = env::args().skip(1);
     let path = args.next();
     if matches!(path.as_deref(), Some("--help") | Some("-h")) {
-        println!("Vimacs — minimal modal terminal editor\nUsage: vimacs [file] | --version | --check-update | --upgrade\nDefaults: SPC f f Open | SPC f s Save | SPC q q Quit | :leader / :winmod Key settings\nInsert: i | Normal: Esc | F1 Context help | Commands: :w :q :q!");
+        println!("Vimacs — minimal modal terminal editor\nUsage: vimacs [file] | --plugin-lock | --headless test.lua | --check-parser NAME | --version | --check-update | --upgrade\nDefaults: SPC f f Open | SPC f s Save | SPC q q Quit | :leader / :winmod Key settings\nInsert: i | Normal: Esc | F1 Context help | Commands: :w :q :q!");
         return Ok(());
     }
     if matches!(path.as_deref(), Some("--version") | Some("-V")) {
         println!("{} {}", env!("CARGO_PKG_NAME"), update::VERSION);
         return Ok(());
     }
+    if path.as_deref() == Some("--plugin-lock") {
+        let manager = plugin_manager::Manager::new(plugin_manager::default_root());
+        println!("{}", plugin_lock::export(manager.installed())?);
+        return Ok(());
+    }
+    if path.as_deref() == Some("--headless") {
+        let script = args
+            .next()
+            .ok_or_else(|| io::Error::other("expected test.lua"))?;
+        let mut editor = Editor::new(Document::empty());
+        editor.extensions.headless = true;
+        editor
+            .with_lua(22, |runtime| runtime.load_file(Path::new(&script)))
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        editor.drain_lua_actions();
+        let start = Instant::now();
+        while editor.extensions.pending() && editor.extensions.error.is_none() {
+            if start.elapsed() > Duration::from_secs(10) {
+                return Err(io::Error::other("headless timeout"));
+            }
+            editor.poll_extensions();
+            editor.sync_lua_events();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        editor.emit_lua("editor_exit", |_| Ok(()));
+        editor.drain_lua_actions();
+        if let Some(error) = editor.extensions.error {
+            return Err(io::Error::other(error));
+        }
+        return Ok(());
+    }
+    if path.as_deref() == Some("--check-parser") {
+        let name = args.next().unwrap_or_default();
+        let lang = function_select::dynamic(&name)
+            .ok_or_else(|| io::Error::other(format!("Missing or incompatible parser: {name}")))?;
+        println!("{name} ABI {}", lang.abi_version());
+        return Ok(());
+    }
     if args.next().is_some() {
-        eprintln!("Usage: vimacs [file] | --version | --check-update | --upgrade");
+        eprintln!("Usage: vimacs [file] | --plugin-lock | --headless test.lua | --check-parser NAME | --version | --check-update | --upgrade");
         std::process::exit(2);
     }
     if matches!(path.as_deref(), Some("--check-update" | "--upgrade")) {
@@ -4154,10 +4221,13 @@ fn main() -> io::Result<()> {
         editor.poll_terminals();
         editor.poll_mason();
         editor.poll_plugins();
+        editor.poll_extensions();
+        editor.poll_signs();
         editor.poll_lsp();
         editor.sync_lua_events();
         editor.draw(&mut stdout)?;
-        let delay = if !editor.terminals.is_empty()
+        let delay = if editor.extensions.pending()
+            || !editor.terminals.is_empty()
             || editor.completion_due.is_some()
             || editor.completion_pending.is_some()
             || editor.help.pending.is_some()
@@ -5739,7 +5809,7 @@ mod tests {
                 .iter()
                 .filter(|s| s.contains("bundled"))
                 .count(),
-            4
+            5
         );
         press_chars(&mut editor, "mason");
         press(&mut editor, KeyCode::Enter);

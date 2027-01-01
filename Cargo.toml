@@ -12,26 +12,16 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 base64 = "0.23"
 crossterm = "0.28"
 regex = "1"
+similar = { version = "2.7", default-features = false, features = ["text"] }
 unicode-width = "0.2"
-two-face = { version = "0.5.2", features = ["syntect-default-onig"] }
+two-face = "0.5.2"
+syntect = { version = "5.3", default-features = false, features = ["default-themes"] }
 mlua = { version = "0.11", features = ["lua54", "vendored"] }
 
 # Function-aware visual text objects (on demand, not on each keystroke)
 tree-sitter = "0.25"
-tree-sitter-rust = "0.24"
-tree-sitter-python = "0.25"
-tree-sitter-go = "0.25"
-tree-sitter-javascript = "0.25"
-tree-sitter-typescript = "0.23"
-tree-sitter-c = "0.24"
-tree-sitter-cpp = "0.23"
-tree-sitter-java = "0.23"
-tree-sitter-bash = "0.25"
-tree-sitter-lua = "0.5"
-tree-sitter-ruby = "0.23"
-tree-sitter-php = "0.24"
-tree-sitter-c-sharp = "0.23"
-tree-sitter-swift = "0.7"
+tree-sitter-language = "0.1"
+libc = "0.2"
 
 # Tiny on-disk jump/mark history (no editor text is persisted)
 serde = { version = "1", features = ["derive"] }
@@ -66,4 +56,23 @@ incremental = false
 debug = "line-tables-only"
 
 [profile.release]
-strip = "debuginfo"
+strip = "symbols"
+lto = "thin"
+codegen-units = 1
+opt-level = "s"
+
+[dev-dependencies]
+tree-sitter-rust = "0.24"
+tree-sitter-python = "0.25"
+tree-sitter-go = "0.25"
+tree-sitter-javascript = "0.25"
+tree-sitter-typescript = "0.23"
+tree-sitter-c = "0.24"
+tree-sitter-cpp = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-bash = "0.25"
+tree-sitter-lua = "0.5"
+tree-sitter-ruby = "0.23"
+tree-sitter-php = "0.24"
+tree-sitter-c-sharp = "0.23"
+tree-sitter-swift = "0.7"

@@ -90,3 +90,36 @@ a package manager, upgrade through that manager. Source builds can still use
 
 See [Releases](https://github.com/dme86/vimacs/releases) for published builds
 and the [release guide](releases.md) for versioning and GitHub Actions.
+
+## Optional parsers
+
+Syntax colors work immediately. Function selection and structural context
+help use optional native Tree-sitter grammars. When upgrading from a build
+with embedded grammars, install the languages you use separately.
+
+From a checkout with Cargo, Python 3 and a C compiler, run the following.
+
+```sh
+make parsers LANGS="rust go typescript tsx"
+vimacs --check-parser rust
+```
+
+Omit LANGS to install all grammars. Supported names are rust, python, go,
+javascript, typescript, tsx, c, cpp, java, bash, lua, ruby, php, c_sharp and
+swift. Cargo verifies pinned sources. Only selected grammars are compiled.
+
+For a release with parser assets, download the matching
+`vimacs-parsers-vVERSION-TARGET.tar.gz` and verify its checksum against
+`SHA256SUMS`. Extract the archive into the same configuration directory
+as init.lua. For example, with the downloaded archive path in `$archive`:
+
+```sh
+config="${VIMACS_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/vimacs}"
+mkdir -p "$config"
+tar -xzf "$archive" -C "$config" parsers/rust.so parsers/go.so
+```
+
+Omit the two filenames to extract every parser. Native code runs with your
+permissions. Use trusted sources and an absolute configuration path.
+Restart Vimacs after replacing a loaded parser. The binary updater leaves
+these files alone. Reinstall them if the ABI check fails.
