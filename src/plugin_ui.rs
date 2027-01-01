@@ -59,10 +59,15 @@ impl Editor {
         let lua = self.lua.lua();
         let result = lua.create_table()?;
         let installed = self.managed_plugins.installed();
-        for (index, (name, status)) in self.managed_plugins.entries("").into_iter().enumerate() {
+        for (index, (name, branch, status)) in
+            self.managed_plugins.entries("").into_iter().enumerate()
+        {
             let info = lua.create_table()?;
             info.set("name", name.as_str())?;
-            info.set("status", clean_message(&status))?;
+            info.set(
+                "status",
+                clean_message(&format!("{name}  {branch} · {status}")),
+            )?;
             if let Some(plugin) = installed.iter().find(|plugin| plugin.name == name) {
                 info.set("startup_sha", plugin.sha.as_str())?;
             }
@@ -157,11 +162,18 @@ impl Editor {
         self.message = HELP.into();
     }
 
-    pub(super) fn plugin_view(&self) -> Option<FinderView> {
+    pub(super) fn plugin_view(&self, width: usize) -> Option<FinderView> {
         let picker = self.plugin_picker.as_ref()?;
         let entries = self.managed_plugins.entries(&picker.query);
         let bundled = bundled_matches(&picker.query).collect::<Vec<_>>();
         let total = entries.len() + bundled.len();
+        let columns = finder_ui::Columns::new(
+            width,
+            self.managed_plugins
+                .names()
+                .map(|n| (n, "git"))
+                .chain(BUNDLED.iter().map(|(name, _)| (*name, "bundled"))),
+        );
         Some(FinderView {
             query: picker.query.clone(),
             selected: if total == 0 {
@@ -171,15 +183,28 @@ impl Editor {
             },
             matches: entries
                 .into_iter()
-                .map(|(name, status)| {
+                .map(|(name, branch, status)| {
                     if let Some(error) = self.plugin_load_errors.get(&name) {
-                        clean_message(&format!("{status} · load failed: {error}"))
-                    } else {
-                        clean_message(&status)
+                        return columns.row(&name, "git", &format!("load failed: {error}"), "");
                     }
+                    let (revision, state) = status
+                        .split_once(" · ")
+                        .filter(|(sha, _)| sha.bytes().all(|b| b.is_ascii_hexdigit()))
+                        .unwrap_or(("", &status));
+                    let detail = if revision.is_empty() {
+                        branch
+                    } else {
+                        format!("{branch} @ {revision}")
+                    };
+                    columns.row(&name, "git", state, &detail)
                 })
                 .chain(bundled.into_iter().map(|(name, action)| {
-                    format!("{name} · bundled · :{action} · updates with Vimacs")
+                    columns.row(
+                        name,
+                        "bundled",
+                        &format!(":{action}"),
+                        "updates with Vimacs",
+                    )
                 }))
                 .collect(),
             total_matches: total,
@@ -288,7 +313,7 @@ impl Editor {
         let bundled = bundled_matches(&picker.query).collect::<Vec<_>>();
         let count = entries.len() + bundled.len();
         let index = picker.selected.min(count.saturating_sub(1));
-        let selected = entries.get(index).map(|(name, _)| name.clone());
+        let selected = entries.get(index).map(|(name, _, _)| name.clone());
         let builtin = index
             .checked_sub(entries.len())
             .and_then(|i| bundled.get(i))
@@ -436,14 +461,27 @@ mod tests {
         let revision = editor.doc.revision;
 
         editor.command("plugins");
-        let view = editor.plugin_view().unwrap();
+        let view = editor.plugin_view(90).unwrap();
+        for field in ["bundled", ":", "updates with Vimacs"] {
+            let position = view.matches[0].find(field).unwrap();
+            assert!(view
+                .matches
+                .iter()
+                .all(|row| row.find(field) == Some(position)));
+        }
+        let compact = editor.plugin_view(42).unwrap();
+        assert!(compact.matches[1].ends_with(":diagnostics"));
+        assert!(!compact.matches[1].contains("updates"));
+        editor.plugin_picker.as_mut().unwrap().query = "lsp".into();
+        assert_eq!(editor.plugin_view(90).unwrap().matches[0], view.matches[1]);
+        editor.plugin_picker.as_mut().unwrap().query.clear();
         assert_eq!((view.total_matches, view.scanned, view.selected), (5, 5, 1));
         terminal.process(&frame(&mut editor));
         let visible = terminal.screen().contents();
         assert!(visible.contains("PLUGINS"));
         assert!(visible.contains("bundled"));
         press(&mut editor, KeyCode::Tab);
-        assert_eq!(editor.plugin_view().unwrap().selected, 2);
+        assert_eq!(editor.plugin_view(90).unwrap().selected, 2);
         control(&mut editor, 'u');
         assert!(!editor.managed_plugins.is_busy());
         press(&mut editor, KeyCode::Char('z'));

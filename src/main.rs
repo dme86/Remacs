@@ -1033,13 +1033,29 @@ impl Editor {
             "Mason: Enter install · Ctrl+U update · Ctrl+S sync · Ctrl+R update all".into();
     }
 
-    fn mason_view(&self) -> Option<FinderView> {
+    fn mason_view(&self, width: usize) -> Option<FinderView> {
         let picker = self.mason_picker.as_ref()?;
         let entries = self.mason.entries(&picker.query);
         let total = entries.len();
+        let columns = finder_ui::Columns::new(
+            width,
+            self.mason
+                .tools()
+                .iter()
+                .map(|t| (t.id.as_str(), t.label.as_str())),
+        );
         Some(FinderView {
             query: picker.query.clone(),
-            matches: entries.into_iter().map(|(_, display)| display).collect(),
+            matches: entries
+                .into_iter()
+                .map(|tool| {
+                    let status = self.mason.status(tool);
+                    let (state, source) = status
+                        .strip_prefix("installed · ")
+                        .map_or((status.as_str(), ""), |s| ("installed", s));
+                    columns.row(&tool.id, &tool.label, state, source)
+                })
+                .collect(),
             selected: if total == 0 {
                 0
             } else {
@@ -1055,7 +1071,7 @@ impl Editor {
             return;
         };
         let entries = self.mason.entries(&picker.query);
-        let selected = entries.get(picker.selected).map(|(id, _)| id.clone());
+        let selected = entries.get(picker.selected).map(|tool| tool.id.clone());
         let count = entries.len();
         match key.code {
             KeyCode::Esc => self.mason_picker = None,
@@ -3132,8 +3148,10 @@ impl Editor {
             .and_then(|p| p.panel.as_ref())
             .map(|p| (p.title, p.note.clone(), p.preview()));
         let picking_diagnostics = self.buffer_picker.as_ref().is_some_and(|p| p.diagnostics);
-        let mason_view = self.mason_view();
-        let plugin_view = self.plugin_view();
+        let picker_rect = finder_rect_for(cols, height);
+        let picker_width = picker_rect.map_or(0, |rect| rect.width);
+        let mason_view = self.mason_view(picker_width);
+        let plugin_view = self.plugin_view(picker_width);
         let hover_view = self.hover_view();
         let finder_rect = if self
             .buffer_picker
@@ -3146,7 +3164,7 @@ impl Editor {
             || plugin_view.is_some()
             || hover_view.is_some()
         {
-            finder_rect_for(cols, height)
+            picker_rect
         } else if tree_view.as_ref().and_then(|v| v.finder.as_ref()).is_some() {
             self.popups.finder_rect(cols, height)
         } else {
@@ -4456,7 +4474,7 @@ mod tests {
         for key in ['g', 'o', 'p', 'l', 's'] {
             press(&mut editor, KeyCode::Char(key));
         }
-        let entries = editor.mason_view().unwrap();
+        let entries = editor.mason_view(60).unwrap();
         assert_eq!(entries.total_matches, 1);
         assert!(entries.matches[0].contains("gopls"));
         editor.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), 10);
@@ -5924,7 +5942,7 @@ mod tests {
         press(&mut editor, KeyCode::Tab);
         assert!(matches!(&editor.prompt, Some(Prompt::Command(value)) if value=="plugins"));
         press(&mut editor, KeyCode::Enter);
-        let view = editor.plugin_view().unwrap();
+        let view = editor.plugin_view(90).unwrap();
         assert_eq!(
             view.matches
                 .iter()

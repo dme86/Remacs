@@ -173,7 +173,7 @@ impl Manager {
         "missing".into()
     }
 
-    pub fn entries(&self, query: &str) -> Vec<(String, String)> {
+    pub fn entries(&self, query: &str) -> Vec<&Tool> {
         let query = query.to_lowercase();
         self.tools
             .iter()
@@ -182,12 +182,6 @@ impl Manager {
                 let haystack = format!("{} {}", tool.id, tool.label).to_lowercase();
                 let mut letters = haystack.chars();
                 query.chars().all(|c| letters.by_ref().any(|ch| ch == c))
-            })
-            .map(|tool| {
-                (
-                    tool.id.clone(),
-                    format!("{}  {} · {}", tool.id, tool.label, self.status(tool)),
-                )
             })
             .collect()
     }
@@ -696,7 +690,10 @@ mod tests {
             .unwrap()
             .contains("already queued"));
         assert_eq!(manager.pending.len(), 1);
-        assert!(manager.entries("yaml").iter().any(|(id, _)| id == "yamlls"));
+        assert!(manager
+            .entries("yaml")
+            .iter()
+            .any(|tool| tool.id == "yamlls"));
     }
 
     #[test]

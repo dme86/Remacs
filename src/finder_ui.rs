@@ -81,6 +81,68 @@ fn pad(text: &str, width: usize) -> String {
     result
 }
 
+/// Shared catalog layout. Measure the unfiltered catalog so typing a query
+/// never moves the remaining rows sideways.
+pub(super) struct Columns {
+    name: usize,
+    group: usize,
+    action: usize,
+}
+
+impl Columns {
+    pub fn new<'a>(popup: usize, catalog: impl Iterator<Item = (&'a str, &'a str)>) -> Self {
+        // Two borders, selection prefix and one cell of right padding.
+        let width = popup.saturating_sub(7);
+        let (name, group) = catalog.fold((0, 0), |(n, g), (a, b)| {
+            (n.max(a.width()), g.max(b.width()))
+        });
+        let name = name.min(
+            (width / 3)
+                .clamp(5, 26)
+                .max(width.saturating_sub(15).min(13)),
+        );
+        let rest = width.saturating_sub(name + 3);
+        // Keep the command or installation state visible before metadata.
+        let group = group.min(rest.saturating_sub(15));
+        let group = if rest < 22 { 0 } else { group };
+        let action = rest.saturating_sub(if group == 0 { 0 } else { group + 3 });
+        Self {
+            name,
+            group,
+            action,
+        }
+    }
+
+    pub fn row(&self, name: &str, group: &str, action: &str, detail: &str) -> String {
+        fn cell(text: &str, width: usize) -> String {
+            let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+            if width > 0 && clean.width() > width {
+                format!("{}…", pad(&clean, width - 1))
+            } else {
+                pad(&clean, width)
+            }
+        }
+        let mut row = cell(name, self.name);
+        if self.group > 0 {
+            row.push_str("   ");
+            row.push_str(&cell(group, self.group));
+        }
+        row.push_str("   ");
+        let span = if self.action >= 40 { 17 } else { 12 };
+        if !detail.is_empty() && action.width() <= span && self.action >= span + 3 + detail.width()
+        {
+            row.push_str(&cell(action, span));
+            row.push_str("   ");
+            row.push_str(&cell(detail, detail.width()));
+        } else {
+            row.push_str(&cell(action, self.action));
+        }
+        row.truncate(row.trim_end().len());
+
+        row
+    }
+}
+
 // Keep the newest portion of long searches visible near the input cursor.
 fn trailing_query(query: &str, cells: usize) -> String {
     let mut current = 0usize;
@@ -544,10 +606,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn catalog_columns_use_cell_widths_and_keep_actions_on_narrow_screens() {
+        let catalog = [("短名", "Go"), ("rust_analyzer", "TypeScript / JavaScript")];
+        for width in 22..=100 {
+            let layout = Columns::new(width, catalog.into_iter());
+            let a = layout.row("短名", "Go", "installed", "system");
+            let b = layout.row("rust_analyzer", "TypeScript / JavaScript", "missing", "");
+            assert!(a.width() <= width - 7 && b.width() <= width - 7);
+            assert!(a.starts_with("短名") && b.starts_with("rust"));
+            assert_eq!(
+                a.split_once("inst").unwrap().0.width(),
+                b.split_once("miss").unwrap().0.width()
+            );
+            if width >= 60 {
+                assert_eq!(
+                    a.split_once("Go").unwrap().0.width(),
+                    b.split_once("Type").unwrap().0.width()
+                );
+            }
+        }
+        let narrow = Columns::new(32, catalog.into_iter());
+        assert_eq!(
+            narrow.row("rust_analyzer", "Rust", "installed", "system"),
+            "rust_anal…   installed"
+        );
+        let wide = Columns::new(100, catalog.into_iter());
+        assert!(wide
+            .row("短名", "Go", "installed", "system")
+            .ends_with("system"));
+    }
+
+    #[test]
     fn mason_overlay_shows_status_and_action_hints() {
         let view = FinderView {
             query: "".into(),
-            matches: vec!["rust_analyzer · Rust · installed · system".into()],
+            matches: vec![
+                Columns::new(90, [("rust_analyzer", "Rust")].into_iter()).row(
+                    "rust_analyzer",
+                    "Rust",
+                    "installed",
+                    "system",
+                ),
+            ],
             selected: 1,
             total_matches: 1,
             scanned: 6,

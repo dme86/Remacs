@@ -404,7 +404,11 @@ impl Manager {
         count
     }
 
-    pub fn entries(&self, query: &str) -> Vec<(String, String)> {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.manifest.plugins.keys().map(String::as_str)
+    }
+
+    pub fn entries(&self, query: &str) -> Vec<(String, String, String)> {
         let query = query.to_lowercase();
         self.manifest
             .plugins
@@ -451,10 +455,7 @@ impl Manager {
                 } else {
                     "not installed".into()
                 };
-                (
-                    name.clone(),
-                    format!("{name}  {} · {status}", record.spec.branch),
-                )
+                (name.clone(), record.spec.branch.clone(), status)
             })
             .collect()
     }
