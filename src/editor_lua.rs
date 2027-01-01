@@ -468,7 +468,7 @@ impl Editor {
             }
             "open" => self.open(args.get("path")?),
             "open_prompt" => self.prompt = Some(Prompt::Open(String::new())),
-            "command_prompt" => self.prompt = Some(Prompt::Command(String::new())),
+            "command_prompt" => self.start_command(),
             "diagnostics" | "diagnostic_next" | "diagnostic_previous" | "diagnostic_line" => {
                 self.diagnostic_action(name)
             }

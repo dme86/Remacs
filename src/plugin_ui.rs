@@ -4,7 +4,25 @@ use super::*;
 use mlua::Table;
 use plugin_manager::{Event as PluginEvent, Spec};
 
-const HELP: &str = "Plugins: Enter install · Ctrl+U update · Ctrl+R check · Ctrl+S install missing";
+const HELP: &str = "Plugins: Enter open/install · Ctrl+U update · Ctrl+R check · Ctrl+S sync";
+const BUNDLED: [(&str, &str); 4] = [
+    ("mason", "mason"),
+    ("lsp", "diagnostics"),
+    ("toggleterm", "terminal"),
+    ("tree", "tree"),
+];
+
+fn bundled_matches(query: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let query = query.to_lowercase();
+    BUNDLED.into_iter().filter(move |(name, action)| {
+        let label = format!("{name} bundled {action}");
+        let mut letters = label.chars();
+        query
+            .chars()
+            .all(|ch| letters.by_ref().any(|actual| actual == ch))
+    })
+}
+
 const USAGE: &str = "Usage: plugins [add NAME REPO [BRANCH] [ENTRY]|install NAME|sync|update [NAME]|check|remove NAME]";
 
 fn clean_message(value: &str) -> String {
@@ -124,7 +142,8 @@ impl Editor {
     pub(super) fn plugin_view(&self) -> Option<FinderView> {
         let picker = self.plugin_picker.as_ref()?;
         let entries = self.managed_plugins.entries(&picker.query);
-        let total = entries.len();
+        let bundled = bundled_matches(&picker.query).collect::<Vec<_>>();
+        let total = entries.len() + bundled.len();
         Some(FinderView {
             query: picker.query.clone(),
             selected: if total == 0 {
@@ -141,9 +160,12 @@ impl Editor {
                         clean_message(&status)
                     }
                 })
+                .chain(bundled.into_iter().map(|(name, action)| {
+                    format!("{name} · bundled · :{action} · updates with Remacs")
+                }))
                 .collect(),
             total_matches: total,
-            scanned: self.managed_plugins.len(),
+            scanned: self.managed_plugins.len() + BUNDLED.len(),
         })
     }
 
@@ -245,15 +267,21 @@ impl Editor {
             return;
         };
         let entries = self.managed_plugins.entries(&picker.query);
-        let selected = entries
-            .get(picker.selected.min(entries.len().saturating_sub(1)))
-            .map(|(name, _)| name.clone());
-        let count = entries.len();
+        let bundled = bundled_matches(&picker.query).collect::<Vec<_>>();
+        let count = entries.len() + bundled.len();
+        let index = picker.selected.min(count.saturating_sub(1));
+        let selected = entries.get(index).map(|(name, _)| name.clone());
+        let builtin = index
+            .checked_sub(entries.len())
+            .and_then(|i| bundled.get(i))
+            .copied();
         if key.modifiers == KeyModifiers::CONTROL {
             match key.code {
                 KeyCode::Char('u') => {
                     if let Some(name) = selected {
                         self.plugins_command(&format!("update {name}"));
+                    } else if builtin.is_some() {
+                        self.message = "Bundled plugins update with Remacs".into();
                     }
                 }
                 KeyCode::Char('r') => self.plugins_command("check"),
@@ -279,6 +307,9 @@ impl Editor {
             KeyCode::Enter => {
                 if let Some(name) = selected {
                     self.plugins_command(&format!("install {name}"));
+                } else if let Some((_, action)) = builtin {
+                    self.plugin_picker = None;
+                    self.command(action);
                 }
             }
             KeyCode::Down | KeyCode::Tab => {
@@ -368,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_plugins_popup_is_visible_owns_tab_and_restores_split_content_on_escape() {
+    fn bundled_plugins_popup_is_visible_owns_tab_and_restores_split_content_on_escape() {
         let project = Project::new();
         let text = (0..50)
             .map(|row| format!("visible underlying row {row:02}"))
@@ -388,12 +419,20 @@ mod tests {
 
         editor.command("plugins");
         let view = editor.plugin_view().unwrap();
-        assert_eq!((view.total_matches, view.scanned, view.selected), (0, 0, 0));
+        assert_eq!((view.total_matches, view.scanned, view.selected), (4, 4, 1));
         terminal.process(&frame(&mut editor));
         let visible = terminal.screen().contents();
         assert!(visible.contains("PLUGINS"));
-        assert!(visible.contains("No plugins"));
-        assert!(visible.contains(":plugins add NAME REPO"));
+        assert!(visible.contains("bundled"));
+        press(&mut editor, KeyCode::Tab);
+        assert_eq!(editor.plugin_view().unwrap().selected, 2);
+        control(&mut editor, 'u');
+        assert!(!editor.managed_plugins.is_busy());
+        press(&mut editor, KeyCode::Char('z'));
+        terminal.process(&frame(&mut editor));
+        let visible = terminal.screen().contents();
+        assert!(visible.contains("No matches"));
+        assert!(visible.contains("try another query"));
 
         press(&mut editor, KeyCode::Tab);
         press(&mut editor, KeyCode::Enter);
@@ -401,7 +440,7 @@ mod tests {
         assert_eq!(editor.plugin_picker.as_ref().unwrap().selected, 0);
         assert!(!editor.managed_plugins.is_busy());
         press(&mut editor, KeyCode::Char('j'));
-        assert_eq!(editor.plugin_picker.as_ref().unwrap().query, "j");
+        assert_eq!(editor.plugin_picker.as_ref().unwrap().query, "zj");
         control(&mut editor, 'l');
         assert!(editor.plugin_picker.as_ref().unwrap().query.is_empty());
         press(&mut editor, KeyCode::Esc);

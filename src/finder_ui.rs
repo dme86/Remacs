@@ -237,7 +237,7 @@ impl Cache {
                     ),
                     PickerKind::Hover => "  Rust language server · Esc close".to_string(),
                     PickerKind::Plugins => format!(
-                        "  {}/{} plugins · Enter install · Ctrl+U update · Esc close",
+                        "  {}/{} plugins · Enter open/install · Ctrl+U update · Esc close",
                         finder.total_matches, finder.scanned
                     ),
                     PickerKind::Mason => {
@@ -265,7 +265,7 @@ impl Cache {
                             PickerKind::Hover => "  No hover information".to_string(),
                             PickerKind::Mason => "  No configured language servers".to_string(),
                             PickerKind::Plugins => {
-                                "  No plugins · :plugins add NAME REPO".to_string()
+                                "  No matches · :plugins add NAME REPO".to_string()
                             }
                         }
                     }

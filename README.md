@@ -122,7 +122,7 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Scroll documentation / cycle overloads | **Alt+↑/↓** / **Alt+[** and **Alt+]** |
 | Code completion (Insert mode) | Automatic, or **Ctrl+Space**; **↑/↓** choose, **Tab** accept |
 | Language-server manager | **`:mason`** or **`SPC l m`** |
-| Git plugin manager | **`:plugins`** |
+| Bundled and Git plugins | **`:plugins`** |
 | Select characters / whole lines | **`v` / `V`** (Shift+V), then move the cursor. **`Esc`** cancels |
 | Move selected lines down / up | **`J` / `K`** in either Visual mode, optionally preceded by a count |
 | Markdown in the browser | **`SPC m b`** or **`:md browser`** |
@@ -390,6 +390,19 @@ From an open editor, use `SPC f f` to enter a filename, or `:e path/to/file`.
 Opening another file does **not** require saving the current one: unsaved changes
 stay in their own buffer. Start an empty document with `remacs` and save it
 via `SPC f s`.
+
+## Command suggestions
+
+Type `:` to see live command names, including your Lua commands. Keep typing to
+filter by prefix, use ↑/↓ to select, Tab to complete, Enter to run or Esc to
+cancel. Without a selection Enter runs exactly what you typed. Try `:plugins `
+or `:md images ` with a trailing space for subcommands.
+
+`:plugins` lists the bundled Mason, LSP, toggleterm and tree modules alongside
+registered Git plugins. Enter opens the indicated command for a bundled module
+or installs a registered plugin. Bundled defaults ship with Remacs and update
+with the editor. No remote catalog is fetched. Register a trusted external
+repository with `:plugins add NAME REPO`.
 
 ## Lua configuration and plugins
 

@@ -361,6 +361,8 @@ struct Editor {
     sequence: Sequence,
     count: Option<usize>,
     prompt: Option<Prompt>,
+    command_names: Vec<String>,
+    command_choice: Option<usize>,
     last_search: Option<search::Pattern>,
     search_highlight: bool,
     message: String,
@@ -446,6 +448,8 @@ impl Editor {
             sequence: Sequence::None,
             count: None,
             prompt: None,
+            command_names: Vec::new(),
+            command_choice: None,
             last_search: None,
             search_highlight: false,
             message: WELCOME.into(),
@@ -1995,6 +1999,7 @@ impl Editor {
                 | Prompt::Open(value)
                 | Prompt::SaveAs(value)
                 | Prompt::Command(value) => {
+                    self.command_choice = None;
                     value.extend(input);
                 }
                 Prompt::Search(search) => {
@@ -2334,6 +2339,83 @@ impl Editor {
         }
     }
 
+    fn start_command(&mut self) {
+        let mut names = self.lua.command_names().unwrap_or_default();
+        names
+            .retain(|name| !name.contains(char::is_whitespace) && !name.contains(char::is_control));
+        names.extend(["lua", "luafile", "reload"].map(String::from));
+        for (root, options) in [
+            ("plugins", "add check install remove sync update"),
+            ("md", "browser light dark images"),
+            ("md images", "auto blocks kitty iterm off"),
+        ] {
+            if names.iter().any(|name| name == root) {
+                names.extend(
+                    options
+                        .split_whitespace()
+                        .map(|arg| format!("{root} {arg}")),
+                );
+            }
+        }
+        names.sort();
+        names.dedup();
+        let popular = [
+            "help",
+            "plugins",
+            "md",
+            "buffers",
+            "w",
+            "q",
+            "tree",
+            "mason",
+            "diagnostics",
+        ];
+        names.sort_by_key(|name| {
+            popular
+                .iter()
+                .position(|item| item == name)
+                .unwrap_or(popular.len())
+        });
+        self.command_names = names;
+        self.command_choice = None;
+        self.prompt = Some(Prompt::Command(String::new()));
+    }
+
+    fn command_matches(&self, input: &str) -> Vec<&str> {
+        let prefix = input.trim_start();
+        let mut matches: Vec<_> = self
+            .command_names
+            .iter()
+            .map(String::as_str)
+            .filter(|name| name.starts_with(prefix))
+            .collect();
+        if let Some(exact) = matches.iter().position(|name| *name == prefix) {
+            matches[..=exact].rotate_right(1);
+        }
+        matches
+    }
+
+    fn command_label(&self, input: &str) -> String {
+        let matches = self.command_matches(input);
+        let mut label = format!(":{input}");
+        if !matches.is_empty() {
+            label.push_str("   Tab · ↑↓  ");
+            for (i, name) in matches
+                .iter()
+                .enumerate()
+                .skip(self.command_choice.unwrap_or(0))
+                .take(6)
+            {
+                if self.command_choice == Some(i) {
+                    label.push('›');
+                }
+                label.push_str(name);
+                label.push_str("  ");
+            }
+        }
+        label
+    }
+
     fn command(&mut self, command: &str) {
         let command = command.trim();
         if !command.is_empty() && command.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -2459,8 +2541,33 @@ impl Editor {
                 _ => self.prompt = Some(Prompt::Open(name)),
             },
             Prompt::Command(mut command) => match key.code {
-                KeyCode::Enter => self.command(&command),
+                KeyCode::Down | KeyCode::Up | KeyCode::BackTab => {
+                    let count = self.command_matches(&command).len();
+                    if count > 0 {
+                        self.command_choice = Some(match (key.code, self.command_choice) {
+                            (KeyCode::Down, None) => 0,
+                            (KeyCode::Down, Some(i)) => (i + 1) % count,
+                            (_, i) => (i.unwrap_or(0) + count - 1) % count,
+                        });
+                    }
+                    self.prompt = Some(Prompt::Command(command));
+                }
+                KeyCode::Tab | KeyCode::Enter => {
+                    let choice = self.command_choice.take();
+                    if key.code == KeyCode::Tab || choice.is_some() {
+                        if let Some(name) = self.command_matches(&command).get(choice.unwrap_or(0))
+                        {
+                            command = (*name).to_owned();
+                        }
+                    }
+                    if key.code == KeyCode::Tab {
+                        self.prompt = Some(Prompt::Command(command));
+                    } else {
+                        self.command(&command);
+                    }
+                }
                 KeyCode::Backspace => {
+                    self.command_choice = None;
                     command.pop();
                     self.prompt = Some(Prompt::Command(command));
                 }
@@ -2469,6 +2576,7 @@ impl Editor {
                         .modifiers
                         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
                 {
+                    self.command_choice = None;
                     command.push(c);
                     self.prompt = Some(Prompt::Command(command));
                 }
@@ -3459,7 +3567,7 @@ impl Editor {
                 Some(Prompt::Rename(name)) => format!("Rename {} → {name}", self.symbol()),
                 Some(Prompt::SaveAs(name)) => format!("Save file: {name}"),
                 Some(Prompt::Open(name)) => format!("Find file: {name}"),
-                Some(Prompt::Command(command)) => format!(":{command}"),
+                Some(Prompt::Command(command)) => self.command_label(command),
                 Some(Prompt::Search(search)) => search.label(),
                 Some(Prompt::Quit) => format!(
                     "Discard unsaved changes in {} buffer(s) and quit? (y/n)", self.dirty_buffers()
@@ -5568,6 +5676,46 @@ mod tests {
         for c in chars.chars() {
             press(editor, KeyCode::Char(c));
         }
+    }
+
+    #[test]
+    fn command_suggestions_and_bundled_plugins() {
+        let mut editor = Editor::new(Document::from_text(""));
+        press_chars(&mut editor, ":");
+        assert!(paint(&mut editor).contains("plugins"));
+        press_chars(&mut editor, "plu");
+        press(&mut editor, KeyCode::Tab);
+        assert!(matches!(&editor.prompt, Some(Prompt::Command(value)) if value=="plugins"));
+        press(&mut editor, KeyCode::Enter);
+        let view = editor.plugin_view().unwrap();
+        assert_eq!(
+            view.matches
+                .iter()
+                .filter(|s| s.contains("bundled"))
+                .count(),
+            4
+        );
+        press_chars(&mut editor, "mason");
+        press(&mut editor, KeyCode::Enter);
+        assert!(editor.plugin_picker.is_none() && editor.mason_picker.is_some());
+    }
+
+    #[test]
+    fn command_selection_is_explicit_and_tracks_lua() {
+        let mut editor = Editor::new(Document::from_text(""));
+        editor.command(
+            "lua remacs.commands.add('zzexample', function() remacs.message('custom ok') end)",
+        );
+        press_chars(&mut editor, ":zz");
+        press(&mut editor, KeyCode::Enter);
+        assert!(editor.message.contains("Unknown command"));
+        press_chars(&mut editor, ":zz");
+        press(&mut editor, KeyCode::Down);
+        press(&mut editor, KeyCode::Enter);
+        assert_eq!(editor.message, "custom ok");
+        press_chars(&mut editor, ":md images k");
+        press(&mut editor, KeyCode::Tab);
+        assert!(matches!(&editor.prompt, Some(Prompt::Command(value)) if value=="md images kitty"));
     }
 
     #[test]

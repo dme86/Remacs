@@ -449,6 +449,14 @@ impl LuaRuntime {
             .unwrap_or_default()
     }
 
+    pub fn command_names(&self) -> mlua::Result<Vec<String>> {
+        self.reset_budget();
+        self.api()?
+            .get::<Table>("commands")?
+            .get::<Function>("list")?
+            .call(())
+    }
+
     pub fn shortcuts(&self) -> mlua::Result<std::collections::HashMap<String, String>> {
         self.reset_budget();
         self.api()?
