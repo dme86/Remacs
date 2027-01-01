@@ -35,6 +35,7 @@ pub struct TreeView {
 }
 
 pub struct TreePlugin {
+    pub root: PathBuf,
     runtime: LuaRuntime,
     pub visible: bool,
     pub focused: bool,
@@ -45,6 +46,7 @@ impl TreePlugin {
         let setup: Function = runtime.table("tree")?.get("setup")?;
         setup.call::<()>(root.to_string_lossy().into_owned())?;
         Ok(Self {
+            root: root.to_owned(),
             runtime,
             visible: false,
             focused: false,

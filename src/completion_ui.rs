@@ -11,7 +11,6 @@ use unicode_width::UnicodeWidthStr;
 
 pub use crate::finder_ui::Rect;
 
-const MAX_ITEMS: usize = 8;
 const MAX_WIDTH: usize = 64;
 const MAX_LABEL_CHARS: usize = 512;
 const BG: Color = Color::Rgb {
@@ -37,11 +36,22 @@ const TEXT_FG: Color = Color::Rgb {
 
 /// Place the menu wholly inside the editor, leaving the cursor line visible.
 /// The caller supplies the editor's row count, excluding its status lines.
-pub fn rect_for(
+#[cfg(test)]
+pub fn rect_for(cols: u16, rows: usize, cursor: (usize, usize), labels: &[String]) -> Option<Rect> {
+    configured_rect(
+        cols,
+        rows,
+        cursor,
+        labels,
+        crate::popups::Settings::default(),
+    )
+}
+pub fn configured_rect(
     cols: u16,
     editor_rows: usize,
     cursor: (usize, usize),
     labels: &[String],
+    settings: crate::popups::Settings,
 ) -> Option<Rect> {
     let cols = cols as usize;
     if cols < 6 || editor_rows < 3 || labels.is_empty() {
@@ -50,8 +60,12 @@ pub fn rect_for(
     let cursor_y = cursor.1.min(editor_rows - 1);
     let above = cursor_y;
     let below = editor_rows - cursor_y - 1;
-    let desired_height = labels.len().min(MAX_ITEMS) + 2;
-    let use_below = below >= desired_height || (above < desired_height && below >= above);
+    let desired_height = labels.len().min(settings.rows) + 2;
+    let use_below = match settings.position {
+        crate::popups::Position::Above if above >= 3 => false,
+        crate::popups::Position::Below if below >= 3 => true,
+        _ => below >= desired_height || (above < desired_height && below >= above),
+    };
     let available = if use_below { below } else { above };
     if available < 3 {
         return None;
@@ -233,7 +247,7 @@ mod tests {
                     {
                         assert!(rect.x as usize + rect.width <= cols as usize);
                         assert!(rect.y as usize + rect.height <= rows);
-                        assert!((3..=10).contains(&rect.height));
+                        assert!((3..=12).contains(&rect.height));
                         assert!(rect.width <= MAX_WIDTH);
                         let cursor_y = cursor_y.min(rows - 1);
                         assert!(
@@ -250,7 +264,7 @@ mod tests {
     fn menu_prefers_below_and_moves_above_near_bottom() {
         let labels = labels(12);
         let below = rect_for(80, 24, (10, 2), &labels).unwrap();
-        assert_eq!((below.x, below.y, below.height), (10, 3, 10));
+        assert_eq!((below.x, below.y, below.height), (10, 3, 12));
         let above = rect_for(80, 24, (79, 23), &labels).unwrap();
         assert_eq!(above.y as usize + above.height, 23);
         assert_eq!(above.x as usize + above.width, 80);
@@ -269,7 +283,17 @@ mod tests {
         assert_eq!(UnicodeWidthStr::width(joined.as_str()), 6);
         assert_eq!(UnicodeWidthStr::width(fit("❤️", 1).as_str()), 1);
         let labels = vec!["safe\x1b[2J\nlabel".to_string()];
-        let rect = rect_for(80, 20, (0, 0), &labels).unwrap();
+        let rect = configured_rect(
+            80,
+            20,
+            (0, 0),
+            &labels,
+            crate::popups::Settings {
+                rows: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let mut cache = Cache::default();
         cache.set_rect(Some(rect));
         let mut output = Vec::new();
@@ -282,7 +306,17 @@ mod tests {
     #[test]
     fn selection_scrolls_and_unchanged_menu_emits_nothing() {
         let labels = labels(20);
-        let rect = rect_for(80, 20, (0, 0), &labels).unwrap();
+        let rect = configured_rect(
+            80,
+            20,
+            (0, 0),
+            &labels,
+            crate::popups::Settings {
+                rows: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let mut cache = Cache::default();
         assert_eq!(cache.set_rect(Some(rect)), None);
         let mut first = Vec::new();

@@ -27,7 +27,7 @@ impl From<Page> for Book {
     }
 }
 
-fn clean(s: &str, limit: usize) -> String {
+pub(super) fn clean(s: &str, limit: usize) -> String {
     s.chars()
         .take(limit)
         .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
@@ -153,6 +153,9 @@ impl Editor {
             .hover
             .as_ref()
             .or_else(|| {
+                if !self.popups.docs {
+                    return None;
+                }
                 let menu = self.completion_menu.as_ref()?;
                 menu.items.get(menu.selected)?.help.as_ref()
             })
@@ -172,6 +175,9 @@ impl Editor {
             .hover
             .as_mut()
             .or_else(|| {
+                if !self.popups.docs {
+                    return None;
+                }
                 let menu = self.completion_menu.as_mut()?;
                 menu.items.get_mut(menu.selected)?.help.as_mut()
             })
@@ -212,7 +218,7 @@ impl Editor {
             .completion_menu
             .as_ref()
             .and_then(|menu| menu.items.get(menu.selected))
-            .filter(|item| item.help.is_none())
+            .filter(|item| self.popups.docs && !item.raw.is_null())
             .map(|_| Instant::now() + Duration::from_millis(100));
     }
 

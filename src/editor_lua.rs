@@ -533,11 +533,21 @@ impl Editor {
             }
             "window_equalize" => self.window_equalize(),
             "tree.toggle" | "tree_toggle" => self.toggle_tree(),
+            "tree_find" => {
+                if !self.tree.as_ref().is_some_and(|t| t.visible) {
+                    self.toggle_tree();
+                }
+                if let Some(tree) = self.tree.as_mut().filter(|t| t.visible) {
+                    tree.focus();
+                    self.tree_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+                }
+            }
             "terminal" | "terminal.toggle" => self.toggle_terminal(&args.get::<String>("kind")?),
             "signature" => {
                 self.signature_action(&args.get::<Option<String>>("args")?.unwrap_or_default())
             }
             "context_help" => self.context_help(),
+            "popup" => self.message = self.popups.configure(&args.get::<String>("args")?),
             "bufferline" => {
                 self.bufferline_action(&args.get::<Option<String>>("args")?.unwrap_or_default())
             }

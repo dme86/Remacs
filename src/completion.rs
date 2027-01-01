@@ -32,7 +32,7 @@ pub struct Item {
     pub label: String,
     pub raw: Value,
     pub help: Option<crate::help::Book>,
-    pub detail: Option<String>,
+    pub kind: &'static str,
     pub filter_text: String,
     pub sort_text: String,
     text: String,
@@ -118,29 +118,59 @@ fn item(value: &Value, defaults: &Value) -> Option<Item> {
         Vec::new()
     };
     // Only unresolved entries need a copy of the server's opaque item.
-    let help = crate::help::completion(value);
+    let snippet = value["insertTextFormat"]
+        .as_u64()
+        .or_else(|| defaults["insertTextFormat"].as_u64())
+        == Some(2);
+    let kind = match value["kind"].as_u64() {
+        _ if snippet => "snip",
+        Some(2) => "meth",
+        Some(3 | 4) => "fn",
+        Some(5 | 10) => "field",
+        Some(6) => "var",
+        Some(7 | 8 | 22 | 25) => "type",
+        Some(9) => "mod",
+        Some(12 | 21) => "const",
+        Some(13 | 20) => "enum",
+        Some(14) => "key",
+        Some(15) => "snip",
+        Some(17) => "file",
+        Some(19) => "dir",
+        _ => "",
+    };
+    let mut help = crate::help::completion(value);
+    let resolve = help.is_none();
+    let detail = value["detail"]
+        .as_str()
+        .or_else(|| value["labelDetails"]["detail"].as_str())
+        .or_else(|| value["labelDetails"]["description"].as_str());
+    let preview = if snippet && text.len() <= 8192 {
+        flatten_snippet(&text).ok().map(|v| v.0)
+    } else {
+        None
+    };
+    if let Some(code) = preview.as_deref().or_else(|| detail.filter(|_| resolve)) {
+        let book = help.get_or_insert_with(|| {
+            crate::help::Page {
+                title: crate::help::clean(&label, 120),
+                ..Default::default()
+            }
+            .into()
+        });
+        book.pages[0].label = crate::help::clean(code, 1200).replace('\t', "    ");
+    }
     Some(Item {
-        raw: if help.is_none() {
-            value.clone()
-        } else {
-            Value::Null
-        },
+        kind,
+        raw: if resolve { value.clone() } else { Value::Null },
         help,
         filter_text: value["filterText"].as_str().unwrap_or(&label).to_owned(),
         sort_text: value["sortText"].as_str().unwrap_or(&label).to_owned(),
-        detail: value["detail"]
-            .as_str()
-            .or_else(|| value["labelDetails"]["description"].as_str())
-            .map(str::to_owned),
         label,
         text,
         range: main_range,
         insert_range,
         additional,
-        snippet: value["insertTextFormat"]
-            .as_u64()
-            .or_else(|| defaults["insertTextFormat"].as_u64())
-            == Some(2),
+        snippet,
         explicit_filter: value["filterText"].is_string(),
     })
 }
@@ -155,6 +185,39 @@ pub fn parse(result: &Value) -> List {
             .collect(),
         incomplete: result["isIncomplete"].as_bool().unwrap_or(false),
     }
+}
+
+// Offer small Go templates at the start of a statement even without gopls.
+pub fn go_templates(doc: &Document) -> Vec<Item> {
+    if doc
+        .path
+        .as_ref()
+        .and_then(|p| p.extension())
+        .is_none_or(|ext| ext != "go")
+    {
+        return Vec::new();
+    }
+    let line = doc.line();
+    let start = identifier_start(line, doc.col);
+    let prefix = identifier_prefix(line, doc.col);
+    if !prefix.starts_with('f')
+        || !line[..start].iter().all(|c| c.is_whitespace())
+        || !line[doc.col..].iter().all(|c| c.is_whitespace())
+    {
+        return Vec::new();
+    }
+    let indent: String = line[..start].iter().collect();
+    [
+        ("func","Function declaration","func ${1:name}() {\n\t$0\n}"),
+        ("fum","Method declaration","func (${1:r} ${2:Type}) ${3:method}() {\n\t$0\n}"),
+        ("fmain","Main function","func main() {\n\t$0\n}"),
+        ("fori","Counted loop","for i := 0; i < ${1:n}; i++ {\n\t$0\n}"),
+        ("forr","Range loop","for _, value := range ${1:items} {\n\t$0\n}"),
+    ].into_iter().filter(|(key,_,_)|key.starts_with(&prefix))
+    .filter_map(|(label,description,template)|item(&serde_json::json!({
+        "kind":15,"label":label,"insertTextFormat":2,"insertText":template.replace('\n',&format!("\n{indent}")),
+        "documentation":description,"sortText":format!("~{label}")
+    }),&Value::Null)).collect()
 }
 
 /// Honor server filtering for explicit edits. Plain insertions use the

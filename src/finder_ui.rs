@@ -96,6 +96,20 @@ fn trailing_query(query: &str, cells: usize) -> String {
     chars.iter().rev().collect()
 }
 
+fn file_split(rect: Rect) -> Option<usize> {
+    (rect.width >= 72 && rect.height >= 10).then_some(rect.width * 52 / 100)
+}
+pub fn file_cursor(rect: Rect, finder: &FinderView) -> (u16, u16) {
+    let Some(left) = file_split(rect) else {
+        return search_cursor(rect, &finder.query);
+    };
+    let width = left - 7 - format!(" {} / {} ", finder.total_matches, finder.scanned).len();
+    (
+        rect.x + 5 + trailing_query(&finder.query, width).width() as u16,
+        rect.y + rect.height as u16 - 2,
+    )
+}
+
 pub fn search_cursor(rect: Rect, query: &str) -> (u16, u16) {
     let visible = trailing_query(query, rect.width.saturating_sub(7));
     let x = rect.x as usize + 5 + UnicodeWidthStr::width(visible.as_str());
@@ -124,6 +138,7 @@ enum Style {
 
 #[derive(Default)]
 pub struct Cache {
+    preview: Option<(String, Vec<String>)>,
     rect: Option<Rect>,
     painted: Vec<Option<(String, Style)>>,
 }
@@ -138,6 +153,7 @@ impl Cache {
         let previous = self.rect;
         self.rect = next;
         self.painted.clear();
+        self.preview = None;
         previous
     }
 
@@ -164,6 +180,153 @@ impl Cache {
         }
     }
 
+    pub fn paint_files(
+        &mut self,
+        output: &mut impl Write,
+        rect: Rect,
+        finder: &FinderView,
+        root: &std::path::Path,
+        preview: bool,
+    ) -> io::Result<()> {
+        let Some(left) = file_split(rect).filter(|_| preview) else {
+            return self.paint(output, rect, finder, PickerKind::Files);
+        };
+        let right = rect.width - left;
+        let key = finder
+            .selected
+            .checked_sub(1)
+            .and_then(|i| finder.matches.get(i));
+        if self.preview.as_ref().map(|(name, _)| name) != key {
+            self.preview = key.map(|name| {
+                (
+                    name.clone(),
+                    crate::file_preview::lines(root, name, right - 4, rect.height - 2),
+                )
+            });
+        }
+        self.painted.resize_with(rect.height, || None);
+        let capacity = rect.height - 5;
+        let start = finder
+            .selected
+            .saturating_sub(capacity)
+            .min(finder.matches.len().saturating_sub(capacity));
+        let count = (finder.matches.len() - start).min(capacity);
+        let top = 1 + capacity - count;
+        let border =
+            |title: &str, w: usize| format!("╭─ {title} {}╮", "─".repeat(w - title.width() - 5));
+        let bottom = |w: usize| format!("╰{}╯", "─".repeat(w - 2));
+        for (row, painted) in self.painted.iter_mut().enumerate() {
+            let (mut line, style) = if row == 0 {
+                (border("FIND FILES · Results", left), Style::Border)
+            } else if row == rect.height - 4 || row == rect.height - 1 {
+                (bottom(left), Style::Border)
+            } else if row == rect.height - 3 {
+                (border("Search files", left), Style::Border)
+            } else if row == rect.height - 2 {
+                let total = format!(" {} / {} ", finder.total_matches, finder.scanned);
+                let width = left - 6 - total.len();
+                (
+                    format!(
+                        "│  > {}{total}│",
+                        pad(&trailing_query(&finder.query, width - 1), width)
+                    ),
+                    Style::Input,
+                )
+            } else if count == 0 && row == 1 {
+                (
+                    format!("│{}│", pad("  No matches", left - 2)),
+                    Style::Footer,
+                )
+            } else if row >= top {
+                let i = start + row - top;
+                let active = i + 1 == finder.selected;
+                let name = &finder.matches[i];
+                let kind = match name.rsplit('.').next().unwrap_or("") {
+                    "rs" | "lua" | "go" | "py" | "js" | "ts" => "<>",
+                    "md" | "txt" => "¶ ",
+                    "toml" | "json" | "yaml" | "yml" => "{}",
+                    "png" | "jpg" | "svg" => "▧ ",
+                    _ => "· ",
+                };
+                let safe: String = name
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect();
+                let short = if safe.width() > left - 8 {
+                    format!("…{}", trailing_query(&safe, left - 9))
+                } else {
+                    safe
+                };
+                (
+                    format!(
+                        "│{} {kind} {}│",
+                        if active { '›' } else { ' ' },
+                        pad(&short, left - 7)
+                    ),
+                    if active {
+                        Style::Selected
+                    } else {
+                        Style::Normal
+                    },
+                )
+            } else {
+                (format!("│{}│", " ".repeat(left - 2)), Style::Normal)
+            };
+            let fg = if style == Style::Border {
+                BORDER_FG
+            } else {
+                TEXT_FG
+            };
+            let bg = match style {
+                Style::Selected => HIGHLIGHT_BG,
+                Style::Input => INPUT_BG,
+                _ => BG,
+            };
+            let mut rendered = Vec::new();
+            queue!(
+                rendered,
+                SetBackgroundColor(bg),
+                SetForegroundColor(fg),
+                Print(&line),
+                SetBackgroundColor(BG),
+                SetForegroundColor(BORDER_FG)
+            )?;
+            if row == 0 {
+                line = border("File Preview", right);
+            } else if row == rect.height - 1 {
+                line = bottom(right);
+            } else {
+                line = format!("│{}│", " ".repeat(right - 2));
+            }
+            queue!(rendered, Print(line))?;
+            if row > 0 && row < rect.height - 1 {
+                if let Some(text) = self
+                    .preview
+                    .as_ref()
+                    .and_then(|(_, lines)| lines.get(row - 1))
+                {
+                    queue!(
+                        rendered,
+                        MoveTo(rect.x + left as u16 + 2, rect.y + row as u16),
+                        SetForegroundColor(TEXT_FG),
+                        Print(text)
+                    )?;
+                }
+            }
+            let rendered = String::from_utf8(rendered).expect("UTF-8 terminal row");
+            if painted.as_ref().is_some_and(|(prev, _)| prev == &rendered) {
+                continue;
+            }
+            queue!(
+                output,
+                MoveTo(rect.x, rect.y + row as u16),
+                Print(&rendered),
+                ResetColor
+            )?;
+            *painted = Some((rendered, style));
+        }
+        Ok(())
+    }
     pub fn paint(
         &mut self,
         output: &mut impl Write,

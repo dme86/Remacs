@@ -64,6 +64,7 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Next / previous window | **Tab** cycles forward when the tree is hidden; **`SPC w w` / `SPC w W`**, **`Ctrl+W w` / `Ctrl+W W`**; **`Ctrl+X o`** cycles |
 | Close window / keep only this window | **`SPC w c` / `SPC w o`**, **`Ctrl+W c` / `Ctrl+W o`**, or **`Ctrl+X 0` / `Ctrl+X 1`** |
 | Grow / shrink window; equal widths | **`SPC w >` / `SPC w <`**; **`SPC w =`** (also **`Ctrl+W`** variants) |
+| Fuzzy file search | **`SPC f /`** or **`:find`** |
 | Toggle project file tree | **`SPC o p`**, **`SPC f t`** or **`Ctrl+N`** |
 | Floating LazyGit (Lua toggleterm plugin) | **`SPC g`** |
 | Floating project shell | **`Ctrl+T`** or **`SPC t`** |
@@ -136,3 +137,32 @@ Type `:` to see live command names, including your Lua commands. Keep typing to
 filter by prefix, use ↑/↓ to select, Tab to complete, Enter to run or Esc to
 cancel. Without a selection Enter runs exactly what you typed. Try `:plugins `
 or `:md images ` with a trailing space for subcommands.
+
+## Popup preferences
+
+Type `:popup` to see current settings. Add a space to explore options with
+the arrows and Tab. Try `:popup rows 5` and `:popup position above` in
+Normal mode, then start typing in a source file. Vimacs uses the available
+space and switches sides when the preferred side cannot fit a single entry.
+
+| Command | Values | Default |
+| --- | --- | --- |
+| `:popup rows` | 1–30 visible suggestions | 10 |
+| `:popup position` | `auto`, `above`, `below` the cursor | auto |
+| `:popup docs` | Completion documentation and snippet preview, `on` or `off` | on |
+| `:popup kinds` | Symbol type labels, `on` or `off` | on |
+| `:popup trigger` | 1–8 identifier characters, or `manual` for Ctrl+Space only | 1 |
+| `:popup finder` | `top`, `center`, `bottom` | center |
+| `:popup finder-rows` | 5–60 visible files | 24 |
+| `:popup preview` | File preview, `on` or `off` | on |
+
+Use `:popup reset` to restore defaults. Settings last for the current session.
+To keep them, put commands like these in `~/.config/vimacs/init.lua`:
+
+```lua
+vimacs.commands.run("popup", "rows 6")
+vimacs.commands.run("popup", "position above")
+vimacs.commands.run("popup", "trigger 2")
+vimacs.commands.run("popup", "finder bottom")
+vimacs.commands.run("popup", "finder-rows 12")
+```

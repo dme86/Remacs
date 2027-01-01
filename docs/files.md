@@ -140,7 +140,15 @@ to its runtime file while preserving the project's navigation state.
 
 ### Fuzzy file finding in the tree
 
-Focus the file tree, then press **`/`** (or **`f`**) to open a **centered file
+Use **SPC f /** or **`:find`** in Normal mode to search project files.
+On wide terminals the results appear on the left, above the search field.
+Use the arrows to preview the selected file on the right. Vimacs reads at
+most 64 KiB from disk and highlights the first visible lines. The preview
+does not load a buffer or show unsaved edits. Narrow views switch to the
+compact list. See [popup preferences](keys.md#popup-preferences) to hide
+the preview or move the finder.
+
+Alternatively, focus the file tree, then press **`/`** (or **`f`**) to open a **centered file
 finder overlay** over the editor. Matches are visible immediately, even
 before typing. Type a filename or any subsequence, for example `rdme` to
 find `README.md`, or `rndr` to find `src/render_engine.rs`.

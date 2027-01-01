@@ -154,6 +154,10 @@ end
 command("help", "context_help")
 bind("normal", "f1", "help")
 bind("normal", "<leader> ?", "help")
+vimacs.commands.add("popup", function(args)
+  vimacs.core("popup", { args = args })
+end)
+
 vimacs.commands.add("bufferline", function(args)
   vimacs.core("bufferline", { args = args })
 end)

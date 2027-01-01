@@ -7,6 +7,7 @@ mod completion_ui;
 mod diagnostics;
 mod document;
 mod editor_lua;
+mod file_preview;
 mod finder_ui;
 mod function_select;
 mod help;
@@ -24,6 +25,7 @@ mod plugin_tests;
 mod plugin_ui;
 mod plugins;
 mod popup_terminal;
+mod popups;
 mod search;
 mod substitute;
 mod syntax;
@@ -361,6 +363,7 @@ struct Editor {
     sequence: Sequence,
     count: Option<usize>,
     prompt: Option<Prompt>,
+    popups: popups::Settings,
     command_names: Vec<String>,
     command_choice: Option<usize>,
     last_search: Option<search::Pattern>,
@@ -448,6 +451,7 @@ impl Editor {
             sequence: Sequence::None,
             count: None,
             prompt: None,
+            popups: popups::Settings::default(),
             command_names: Vec::new(),
             command_choice: None,
             last_search: None,
@@ -610,20 +614,16 @@ impl Editor {
                 .is_none()
     }
 
-    fn completion_prefix(&self) -> String {
-        let line = &self.doc.line()[..self.doc.col];
-        let start = line
-            .iter()
-            .rposition(|ch| !ch.is_alphanumeric() && *ch != '_')
-            .map_or(0, |index| index + 1);
-        line[start..].iter().collect()
-    }
-
     fn completion_trigger(&self) -> bool {
         let line = &self.doc.line()[..self.doc.col];
-        line.last() == Some(&'.')
-            || line.ends_with(&[':', ':'])
-            || self.completion_prefix().chars().count() >= 2
+        let n = self.popups.trigger;
+        n > 0
+            && (line.last() == Some(&'.')
+                || line.ends_with(&[':', ':'])
+                || (line.len() >= n
+                    && line[line.len() - n..]
+                        .iter()
+                        .all(|c| c.is_alphanumeric() || *c == '_')))
     }
 
     fn completion_context_matches(&self, context: &CompletionContext) -> bool {
@@ -651,6 +651,15 @@ impl Editor {
             return;
         }
         let path = self.doc.path.as_ref().unwrap().clone();
+        let templates = completion::go_templates(&self.doc);
+        if !templates.is_empty() {
+            let context = CompletionContext {
+                origin: lsp::absolute(&path),
+                revision: self.doc.revision,
+                cursor: (self.doc.row, self.doc.col),
+            };
+            self.open_suggestions(context, lsp::Encoding::Utf16, templates, false);
+        }
         let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let config = match self.with_lua(10, |_| self.lsp_plugin.server_for(&path, &cwd)) {
             Ok(Some(config)) => config,
@@ -712,7 +721,8 @@ impl Editor {
             .is_some_and(|pending| pending.since.elapsed() >= COMPLETION_TIMEOUT)
         {
             let manual = self.completion_pending.as_ref().unwrap().manual;
-            self.dismiss_completion();
+            self.completion_pending = None;
+            self.lsp.cancel_completion();
             if manual {
                 self.message = "Completion timed out; Ctrl+Space retries".into();
             }
@@ -739,7 +749,23 @@ impl Editor {
         }
         let manual = self.completion_pending.take().unwrap().manual;
         let incomplete = list.incomplete;
-        let items = completion::suggestions(list, &self.doc, encoding);
+        // A delayed server response must not change a template the user is browsing.
+        if self
+            .completion_menu
+            .as_ref()
+            .is_some_and(|m| m.selected != 0)
+        {
+            return;
+        }
+        let mut items = completion::suggestions(list, &self.doc, encoding);
+        for template in completion::go_templates(&self.doc) {
+            if !items
+                .iter()
+                .any(|i| i.label == template.label && i.kind == "snip")
+            {
+                items.push(template);
+            }
+        }
         if items.is_empty() {
             self.completion_menu = None;
             if manual {
@@ -747,15 +773,25 @@ impl Editor {
             }
             return;
         }
+        self.open_suggestions(context, encoding, items, incomplete);
+    }
+
+    fn open_suggestions(
+        &mut self,
+        context: CompletionContext,
+        encoding: lsp::Encoding,
+        items: Vec<completion::Item>,
+        incomplete: bool,
+    ) {
         let labels = items
             .iter()
             .map(|item| {
-                let mut label: String = item.label.chars().take(160).collect();
-                if let Some(detail) = &item.detail {
-                    label.push_str("  ");
-                    label.extend(detail.chars().take(120));
+                let label: String = item.label.chars().take(160).collect();
+                if self.popups.kinds && !item.kind.is_empty() {
+                    format!("{:5} {label}", item.kind)
+                } else {
+                    label
                 }
-                label
             })
             .collect();
         self.completion_menu = Some(CompletionMenu {
@@ -964,7 +1000,15 @@ impl Editor {
                             .filter(|m| m.context == context && m.selected == index)
                         {
                             if let Some(item) = menu.items.get_mut(index) {
-                                item.help = help;
+                                if let Some(mut book) = help {
+                                    if let (Some(old), Some(page)) =
+                                        (item.help.as_ref(), book.pages.first_mut())
+                                    {
+                                        page.label.clone_from(&old.pages[0].label);
+                                    }
+                                    item.help = Some(book);
+                                    item.raw = serde_json::Value::Null;
+                                }
                             }
                         }
                     }
@@ -2357,6 +2401,15 @@ impl Editor {
                 );
             }
         }
+        if names.iter().any(|name| name == "popup") {
+            for (root, options) in popups::OPTIONS {
+                names.extend(
+                    options
+                        .split_whitespace()
+                        .map(|arg| format!("{root} {arg}")),
+                );
+            }
+        }
         names.sort();
         names.dedup();
         let popular = [
@@ -3053,12 +3106,10 @@ impl Editor {
             || mason_view.is_some()
             || plugin_view.is_some()
             || hover_view.is_some()
-            || tree_view
-                .as_ref()
-                .and_then(|view| view.finder.as_ref())
-                .is_some()
         {
             finder_rect_for(cols, height)
+        } else if tree_view.as_ref().and_then(|v| v.finder.as_ref()).is_some() {
+            self.popups.finder_rect(cols, height)
         } else {
             None
         };
@@ -3122,21 +3173,25 @@ impl Editor {
             self.doc.row.saturating_sub(self.scroll_row),
         );
         let screen_cursor = (pane_x + local_cursor.0, pane_y + local_cursor.1);
-        let completion_rect = if finder_rect.is_none()
-            && popup_rect.is_none()
-            && self.completion_eligible()
-        {
-            self.completion_menu.as_ref().and_then(|menu| {
-                completion_ui::rect_for(pane_width as u16, pane_height, local_cursor, &menu.labels)
+        let completion_rect =
+            if finder_rect.is_none() && popup_rect.is_none() && self.completion_eligible() {
+                self.completion_menu.as_ref().and_then(|menu| {
+                    completion_ui::configured_rect(
+                        pane_width as u16,
+                        pane_height,
+                        local_cursor,
+                        &menu.labels,
+                        self.popups,
+                    )
                     .map(|mut rect| {
                         rect.x += pane_x as u16;
                         rect.y += pane_y as u16;
                         rect
                     })
-            })
-        } else {
-            None
-        };
+                })
+            } else {
+                None
+            };
         // Never let Tab accept a suggestion that the terminal cannot show.
         if completion_rect.is_none() && self.completion_menu.is_some() {
             self.dismiss_completion();
@@ -3683,9 +3738,13 @@ impl Editor {
                     },
                 )?;
             } else if let Some(finder) = tree_view.as_ref().and_then(|view| view.finder.as_ref()) {
-                self.screen
-                    .finder
-                    .paint(output, rect, finder, PickerKind::Files)?;
+                self.screen.finder.paint_files(
+                    output,
+                    rect,
+                    finder,
+                    &self.tree.as_ref().unwrap().root,
+                    self.popups.preview,
+                )?;
             }
         }
 
@@ -3730,7 +3789,20 @@ impl Editor {
                     .or(buffer_view.as_ref())
                     .or_else(|| tree_view.as_ref().and_then(|view| view.finder.as_ref()))
                     .map_or("", |finder| finder.query.as_str());
-                let (x, y) = finder_cursor(rect, query);
+                let (x, y) = tree_view
+                    .as_ref()
+                    .and_then(|v| v.finder.as_ref())
+                    .filter(|_| {
+                        self.popups.preview
+                            && buffer_view.is_none()
+                            && plugin_view.is_none()
+                            && mason_view.is_none()
+                            && hover_view.is_none()
+                    })
+                    .map_or_else(
+                        || finder_cursor(rect, query),
+                        |f| finder_ui::file_cursor(rect, f),
+                    );
                 (x as usize, y)
             }
             None if sidebar_width > 0 && self.tree.as_ref().is_some_and(|tree| tree.focused) => (
@@ -5486,7 +5558,7 @@ mod tests {
         press(&mut editor, KeyCode::Char('/'));
         assert!(draw(&mut editor).contains("FIND FILES"));
 
-        let popup = finder_rect_for(120, 38).unwrap();
+        let popup = editor.popups.finder_rect(120, 38).unwrap();
         let overlap_y = popup.y as usize;
         assert!((popup.x as usize) < tree_sidebar_width(120, true));
 
@@ -6020,7 +6092,7 @@ mod tests {
         assert!(!editor.lua.key_pending());
         press(&mut editor, KeyCode::Char(','));
         press(&mut editor, KeyCode::Char('f'));
-        assert!(paint(&mut editor).contains(", f → f  s  t"));
+        assert!(paint(&mut editor).contains(", f → /  f  s  t"));
         press(&mut editor, KeyCode::Char('f'));
         assert!(matches!(editor.prompt, Some(Prompt::Open(_))));
         press(&mut editor, KeyCode::Esc);
@@ -6463,10 +6535,39 @@ mod tests {
     }
 
     #[test]
+    fn go_method_snippet_displays_preview_and_inserts_without_markers() {
+        let mut e = completion_editor("fum");
+        e.doc.path = Some(PathBuf::from("example.go"));
+        let templates = completion::go_templates(&e.doc);
+        assert_eq!(templates.len(), 1);
+        assert!(templates[0].help.as_ref().unwrap().pages[0]
+            .label
+            .contains("func (r Type) method()"));
+        provide_completions(&mut e, serde_json::json!([]));
+        assert!(e.completion_menu.as_ref().unwrap().labels[0].contains("snip"));
+        press(&mut e, KeyCode::Tab);
+        assert!(e.doc.lsp_text().contains("func (r Type) method()"));
+        assert!(!e.doc.lsp_text().contains('$'));
+    }
+
+    #[test]
+    fn trigger_threshold_and_manual_mode_apply_to_new_input() {
+        let mut e = completion_editor("");
+        e.popups.configure("trigger 2");
+        press_chars(&mut e, "a");
+        assert!(e.completion_due.is_none());
+        press_chars(&mut e, "b");
+        assert!(e.completion_due.is_some());
+        e.popups.configure("trigger manual");
+        press_chars(&mut e, ".");
+        assert!(e.completion_due.is_none());
+    }
+
+    #[test]
     fn completion_is_debounced_and_cursor_movement_cancels_pending_work() {
         let mut editor = completion_editor("");
         press(&mut editor, KeyCode::Char('p'));
-        assert!(editor.completion_due.is_none());
+        assert!(editor.completion_due.is_some());
         press(&mut editor, KeyCode::Char('r'));
         assert!(editor.completion_due.is_some());
         press(&mut editor, KeyCode::Left);

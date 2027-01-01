@@ -130,7 +130,18 @@ a separate client request, which this version does not implement.
 ### Completion
 
 Completion suggestions appear in a small dropdown at the cursor after a
-150 ms typing pause: after two identifier characters, a dot, or `::`.
+150 ms typing pause after the first identifier character, a dot, or `::`.
+The label on the left identifies the kind of result, for example `fn`,
+`var` or `snip`. The adjacent panel shows details and documentation when
+available. Move through the list to change the preview.
+
+Try typing `fum` on a blank line in a `.go` file. The method template shows
+the code that Tab will insert. Edit the example names after insertion.
+The built-in Go templates `func`, `fum`, `fmain`, `fori` and `forr` also
+work without gopls. Other suggestions depend on the language server.
+See [popup preferences](keys.md#popup-preferences) to change placement,
+visible rows and automatic triggers.
+
 **Ctrl+Space** explicitly requests suggestions at any position. **Tab** accepts
 the highlighted entry; without a visible menu it still inserts a tab.
 **Enter always inserts a newline**, so ordinary typing cannot accidentally

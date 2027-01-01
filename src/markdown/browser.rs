@@ -167,6 +167,9 @@ fn respond(
     view: View,
     images: &mut Images,
 ) -> io::Result<()> {
+    // Accepted sockets can inherit the nonblocking listener flag on macOS.
+    // Wait for the complete request up to the configured deadline.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_millis(750)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     let mut lines = BufReader::new((&stream).take(8192)).lines();

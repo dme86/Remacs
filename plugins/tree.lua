@@ -375,4 +375,8 @@ vimacs.keymap.set("global", "ctrl-n", "tree")
 vimacs.keymap.set("normal", "<leader> o p", "tree")
 vimacs.keymap.set("normal", "<leader> f t", "tree")
 
+
+vimacs.commands.add("find", function() vimacs.core("tree_find") end)
+vimacs.keymap.set("normal", "<leader> f /", "find")
+
 return tree
