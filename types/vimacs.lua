@@ -181,6 +181,8 @@ function vimacs.window.resize(delta) end
 function vimacs.window.equalize() end
 ---Toggle the focused pane between maximized and its original split layout.
 function vimacs.window.zoom() end
+---Exchange the focused window with its neighbor, retaining focus.
+function vimacs.window.swap() end
 vimacs.plugins = {}
 ---@param specs table<string,VimacsPlugin>
 ---@param lock? table<string,string>

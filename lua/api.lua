@@ -432,6 +432,7 @@ function r.window.resize(delta)
   assert(type(delta) == "number" and delta % 1 == 0, "resize delta must be an integer")
   queue({ kind = "window", op = "resize", delta = delta })
 end
+function r.window.swap() queue({ kind = "window", op = "swap" }) end
 function r.window.zoom() queue({ kind = "window", op = "zoom" }) end
 function r.window.equalize() queue({ kind = "window", op = "equalize" }) end
 

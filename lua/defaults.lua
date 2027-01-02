@@ -45,7 +45,7 @@ for _, name in ipairs({
   "change_back", "change_forward", "cancel", "normal_mode", "jumps", "changes",
   "window_hsplit", "window_up", "window_down", "window_taller", "window_shorter",
   "window_split", "window_next", "window_previous", "window_left", "window_right",
-  "window_close", "window_only", "window_zoom", "window_grow", "window_shrink", "window_equalize",
+  "window_close", "window_only", "window_swap", "window_zoom", "window_grow", "window_shrink", "window_equalize",
 }) do
   command(name)
 end
@@ -87,18 +87,19 @@ for _, name in ipairs({ "split", "sp" }) do
   end)
 end
 command("only", "window_only")
+command("swap", "window_swap")
 command("zoom", "window_zoom")
 command("close", "window_close")
 vimacs.commands.add("wincmd", function(args, context)
   local operation = {
     s = "window_hsplit", j = "window_down", k = "window_up",
     ["+"] = "window_taller", ["-"] = "window_shorter", v = "window_split", w = "window_next", W = "window_previous",
-    h = "window_left", l = "window_right", c = "window_close", o = "window_only", z = "window_zoom",
+    h = "window_left", l = "window_right", c = "window_close", o = "window_only", z = "window_zoom", x = "window_swap",
     [">"] = "window_grow", ["<"] = "window_shrink", ["="] = "window_equalize",
   }
   local action = operation[args]
   if action then vimacs.core(action, context)
-  else vimacs.message("Usage: wincmd s|v|w|W|h|j|k|l|c|o|>|<|+|-|=") end
+  else vimacs.message("Usage: wincmd s|v|w|W|h|j|k|l|c|o|x|z|>|<|+|-|=") end
 end)
 
 
@@ -217,7 +218,7 @@ end
 for keys, name in pairs({
   s = "window_hsplit", j = "window_down", k = "window_up",
     ["+"] = "window_taller", ["-"] = "window_shorter", v = "window_split", w = "window_next", W = "window_previous",
-  h = "window_left", l = "window_right", c = "window_close", o = "window_only", z = "window_zoom",
+  h = "window_left", l = "window_right", c = "window_close", o = "window_only", z = "window_zoom", x = "window_swap",
   [">"] = "window_grow", ["<"] = "window_shrink", ["="] = "window_equalize",
 }) do
   bind("normal", "<leader> w " .. keys, name)

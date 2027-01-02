@@ -8,6 +8,7 @@ Split
 :vsplit FILE opens a file to the right. :split FILE opens it below.
 Ctrl+W v or Ctrl+W s splits the current buffer.
 Tab changes windows outside Org when the tree is hidden. Ctrl+W w always cycles.
+Ctrl+W x or :swap exchanges two splits. Focus follows the active file.
 Ctrl+W z or :zoom maximizes a split or restores its size.
 :w saves this buffer. :close closes just the window. :wq quits the editor.
 
@@ -20,6 +21,7 @@ Ctrl+W = balances all splits.
 
 Zoom
 Ctrl+W z or SPC w z maximizes the active window. Repeat to restore the previous layout.
+The left strip shows split positions. ZOOM 2/3 means the second of three views.
 :zoom does the same. Use Tab to switch while zoomed, or Ctrl+W w with the tree open.
 :only closes other windows and cannot restore the layout.
 

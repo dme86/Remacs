@@ -507,6 +507,30 @@ impl Editor {
         true
     }
 
+    pub(super) fn window_swap(&mut self) {
+        if self.windows.len() < 2 {
+            self.message = "Open a split before swapping".into();
+            return;
+        }
+        let here = self.active_window;
+        let other = if here + 1 < self.windows.len() {
+            here + 1
+        } else {
+            here - 1
+        };
+        self.save_active_window();
+        // Window identities and viewports move together. Layout spans stay in place.
+        let weights = (self.windows[here].weight, self.windows[other].weight);
+        self.windows.swap(here, other);
+        self.windows[here].weight = weights.0;
+        self.windows[other].weight = weights.1;
+        self.active_window = other;
+        self.window_zoomed = false;
+        self.invalidate_window_view();
+        self.screen.window_render.invalidate_all();
+        self.message = format!("Swapped windows {} and {}", here + 1, other + 1);
+    }
+
     pub(super) fn window_zoom(&mut self) {
         if self.windows.len() < 2 {
             self.message = "Open a split before zooming".into();

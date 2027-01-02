@@ -1126,3 +1126,83 @@ fn compact_and_disabled_finders_release_preview_focus() {
         assert_eq!(e.doc.row, 0);
     }
 }
+
+#[test]
+fn swap_splits_follows_dirty_file_without_changing_geometry() {
+    let project = Project::new();
+    let mut e = editor("left");
+    let right = project.file("right.txt", "hello\nworld");
+    e.open_in_window(right.clone(), Some((windows::Axis::Columns, false)));
+    e.command("wincmd >");
+    let layout = e.current_layout();
+    let id = e.active_window_id();
+    e.doc.row = 1;
+    e.doc.insert('!');
+    e.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL), 28);
+    e.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE), 28);
+    assert_eq!(e.active_window, 0);
+    assert_eq!(e.current_layout(), layout);
+    assert_eq!(e.active_window_id(), id);
+    assert_eq!(e.doc.path.as_ref(), Some(&right));
+    assert!(e.doc.dirty);
+    assert_eq!((e.doc.row, e.doc.col), (1, 1));
+    e.window_cycle(true);
+    assert_eq!(e.doc.lsp_text(), "left");
+    e.command("swap");
+    assert_eq!(e.active_window, 0);
+    e.window_cycle(true);
+    assert_eq!(e.doc.lsp_text(), "hello\n!world");
+}
+
+#[test]
+fn swap_horizontal_shared_views_and_single_window() {
+    let mut e = editor("one\ntwo\nthree");
+    e.command("swap");
+    assert_eq!(e.windows.len(), 1);
+    e.command("wincmd s");
+    e.doc.row = 2;
+    e.command("zoom");
+    e.command("lua vimacs.window.swap()");
+    assert!(!e.window_zoomed);
+    assert_eq!(e.active_window, 0);
+    assert_eq!(e.doc.row, 2);
+    e.window_cycle(true);
+    assert_eq!(e.doc.row, 0);
+    e.command("wincmd x");
+    assert_eq!(e.active_window, 0);
+}
+
+#[test]
+fn zoom_rail_tracks_focus_and_restores_text_origin() {
+    use std::num::NonZeroU16;
+    let mut e = editor("example");
+    e.command("vs");
+    e.command("sp");
+    e.command("zoom");
+    let mut terminal = vt100::Parser::new(
+        NonZeroU16::new(25).unwrap(),
+        NonZeroU16::new(100).unwrap(),
+        0,
+    );
+    let mut draw = |e: &mut Editor| {
+        let mut bytes = Vec::new();
+        e.draw_at(&mut bytes, 100, 25).unwrap();
+        terminal.process(&bytes);
+        terminal.screen().contents()
+    };
+    let zoomed = draw(&mut e);
+    assert!(zoomed.contains("ZOOM 3/3"));
+    assert!(zoomed.contains("▏ 1") && zoomed.contains("▏ 2") && zoomed.contains("▎ 3"));
+    e.window_cycle(true);
+    let first = draw(&mut e);
+    assert!(first.contains("ZOOM 1/3") && first.contains("▎ 1") && first.contains("▏ 3"));
+    e.command("zoom");
+    let normal = draw(&mut e);
+    assert!(normal.contains("example"));
+    assert!(!normal.contains("ZOOM") && !normal.contains('▎') && !normal.contains('▏'));
+    e.command("zoom");
+    let mut narrow = Vec::new();
+    e.draw_at(&mut narrow, 22, 10).unwrap();
+    let narrow = String::from_utf8(narrow).unwrap();
+    assert!(narrow.contains("ZOOM 1/3") && !narrow.contains('▎'));
+}

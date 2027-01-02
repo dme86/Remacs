@@ -48,6 +48,71 @@ impl Cache {
 }
 
 impl Editor {
+    // Compress the other views to one tab each, leaving the focused one expanded.
+    pub(super) fn paint_zoom_rail(
+        &self,
+        out: &mut impl Write,
+        row: usize,
+        height: usize,
+    ) -> io::Result<()> {
+        let active = self.active_window;
+        let count = self.windows.len();
+        let (index, label) = if height >= count {
+            let last = height - (count - active);
+            if row < active {
+                (row, true)
+            } else if row > last {
+                (active + row - last, true)
+            } else {
+                (active, row == active + (last - active) / 2)
+            }
+        } else {
+            (active, row == height / 2)
+        };
+        let (bg, fg, edge) = if index == active {
+            (
+                Color::Rgb {
+                    r: 48,
+                    g: 46,
+                    b: 66,
+                },
+                Color::Rgb {
+                    r: 184,
+                    g: 169,
+                    b: 222,
+                },
+                '▎',
+            )
+        } else {
+            (
+                Color::Rgb {
+                    r: 37,
+                    g: 38,
+                    b: 49,
+                },
+                Color::Rgb {
+                    r: 127,
+                    g: 131,
+                    b: 156,
+                },
+                '▏',
+            )
+        };
+        let number = if label {
+            format!("{:>2}", index + 1)
+        } else {
+            "  ".to_owned()
+        };
+        queue!(
+            out,
+            SetBackgroundColor(bg),
+            SetForegroundColor(fg),
+            Print(edge),
+            Print(number),
+            ResetColor
+        )
+    }
+
     /// Paint unfocused windows without moving their document's canonical cursor.
     /// Parser state is retained per buffer, even when several windows show it.
     pub(super) fn draw_other_windows(

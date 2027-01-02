@@ -3156,7 +3156,12 @@ impl Editor {
         let fold_width =
             self.signs
                 .fold_width(self.buffer_ids[self.active_slot], pane_width, base_gutter);
-        let gutter_width = base_gutter + fold_width;
+        let rail_width = if self.window_zoomed && pane_width >= 24 {
+            3
+        } else {
+            0
+        };
+        let gutter_width = base_gutter + fold_width + rail_width;
         let text_width = pane_width.saturating_sub(gutter_width);
         let window_layout: Vec<_> = layout
             .iter()
@@ -3520,6 +3525,9 @@ impl Editor {
             self.screen.help.invalidate_row(y);
             if gutter_width > 0 && (paint_text || gutter_changed) {
                 queue!(output, MoveTo(pane_x as u16, y as u16),)?;
+                if rail_width > 0 {
+                    self.paint_zoom_rail(output, y - pane_y, pane_height)?;
+                }
                 if fold_width > 0 {
                     self.signs.paint_fold(output, buffer_id, index)?;
                 }
@@ -3744,6 +3752,11 @@ impl Editor {
                 self.doc.row + 1, self.doc.col + 1
             );
             let status = if has_splits {
+                let zoom = if self.window_zoomed {
+                    format!(" ZOOM {}/{}", self.active_window + 1, self.windows.len())
+                } else {
+                    String::new()
+                };
                 let filename = self
                     .doc
                     .path
@@ -3753,7 +3766,7 @@ impl Editor {
                     .unwrap_or_else(|| "[No Name]".into());
                 fit_cells(
                     &format!(
-                        " ▶ W{}{issues}{hint}{plugin_hint} {}{filename} [{mode}] | Ln {}, Col {} ",
+                        " ▶ W{}{zoom}{issues}{hint}{plugin_hint} {}{filename} [{mode}] | Ln {}, Col {} ",
                         self.windows[self.active_window].id,
                         if self.doc.dirty { "● " } else { "" },
                         self.doc.row + 1,

@@ -100,10 +100,22 @@ With one window and no visible tree, Tab leaves the view unchanged. These
 focus actions never follow jump history. Insert/Visual mode, prompts, pickers
 and terminal popups retain their own input handling.
 
+### Swap two splits
+
+Press **Ctrl+W x**, **Leader w x** or type `:swap`. The two windows exchange
+positions. Focus, cursor and scroll position follow the file. Pane sizes
+stay in place. With more than two windows, the active window exchanges
+places with the next in Tab order, or the previous one if it is last.
+Swapping while zoomed restores the split layout.
+
 ### Temporarily maximize a split
 
 Press **Ctrl+W z** or **Leader w z** to fill the editing area with the
 focused split. Press it again to restore the previous layout and pane sizes.
+The left edge shows the expanded split between small numbered tabs for the
+other views. These numbers follow the window order. **ZOOM 2/3** in the
+status line means the second of three views is maximized. Narrow panes
+under 24 columns keep the status indicator alone.
 The footer changes from **Zoom** to **Restore**. You can also use `:zoom`.
 Cycle through maximized views with **Tab** (**Ctrl+W w** with the tree open).
 Splitting, closing or resizing returns to the layout. **Ctrl+W o** closes

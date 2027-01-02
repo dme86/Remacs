@@ -55,6 +55,7 @@ pub(super) fn hint(name: &str) -> String {
         "split" | "sp" => "Split below",
         "vsplit" | "vs" => "Split to the right",
         "close" => "Close this window",
+        "swap" | "window_swap" => "Swap neighboring splits · Ctrl+W x",
         "zoom" => "Maximize split or restore layout",
         "only" => "Keep only this window",
         "wincmd" => "Move or resize a window",
