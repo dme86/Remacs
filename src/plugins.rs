@@ -90,6 +90,19 @@ impl TreePlugin {
         self.focused = false;
     }
 
+    pub fn file_opened(&mut self) {
+        let auto_close = self
+            .plugin()
+            .and_then(|plugin| plugin.get::<Table>("options"))
+            .and_then(|options| options.get::<bool>("close_on_open"))
+            .unwrap_or(false);
+        if auto_close {
+            self.close();
+        } else {
+            self.leave();
+        }
+    }
+
     pub fn close(&mut self) {
         self.focused = false;
         self.visible = false;

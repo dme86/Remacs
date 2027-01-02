@@ -21,7 +21,7 @@ Ctrl+W = balances all splits.
 
 Zoom
 Ctrl+W z or SPC w z maximizes the active window. Repeat to restore the previous layout.
-The left strip shows split positions. ZOOM 2/3 means the second of three views.
+A slim color strip marks zoomed views. ZOOM 2/3 means the second of three views.
 :zoom does the same. Use Tab to switch while zoomed, or Ctrl+W w with the tree open.
 :only closes other windows and cannot restore the layout.
 
@@ -34,6 +34,7 @@ Ctrl+P searches open buffers. SPC b l switches back.
 Tree and file finder
 SPC f f opens the fuzzy finder. Type part of a path and press Enter.
 Ctrl+V opens a vertical split. Ctrl+S opens a horizontal split.
+Set close_on_open = true in tree.setup to hide the tree after opening a file.
 Ctrl+N toggles the file tree. Use v or s there to split, / to search.
 Right focuses the preview, Left returns to files. Ctrl+F searches text.
 Use arrows for matches or PgUp/PgDn to scroll. Enter opens at that line.

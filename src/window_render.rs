@@ -57,19 +57,8 @@ impl Editor {
     ) -> io::Result<()> {
         let active = self.active_window;
         let count = self.windows.len();
-        let (index, label) = if height >= count {
-            let last = height - (count - active);
-            if row < active {
-                (row, true)
-            } else if row > last {
-                (active + row - last, true)
-            } else {
-                (active, row == active + (last - active) / 2)
-            }
-        } else {
-            (active, row == height / 2)
-        };
-        let (bg, fg, edge) = if index == active {
+        let expanded = height < count || (active..=height - (count - active)).contains(&row);
+        let (bg, fg, edge) = if expanded {
             (
                 Color::Rgb {
                     r: 48,
@@ -98,17 +87,11 @@ impl Editor {
                 '▏',
             )
         };
-        let number = if label {
-            format!("{:>2}", index + 1)
-        } else {
-            "  ".to_owned()
-        };
         queue!(
             out,
             SetBackgroundColor(bg),
             SetForegroundColor(fg),
             Print(edge),
-            Print(number),
             ResetColor
         )
     }

@@ -1192,10 +1192,12 @@ fn zoom_rail_tracks_focus_and_restores_text_origin() {
     };
     let zoomed = draw(&mut e);
     assert!(zoomed.contains("ZOOM 3/3"));
-    assert!(zoomed.contains("▏ 1") && zoomed.contains("▏ 2") && zoomed.contains("▎ 3"));
+    assert!(zoomed.lines().next().unwrap().starts_with("▏ 1  example"));
+    assert!(zoomed.contains('▎'));
     e.window_cycle(true);
     let first = draw(&mut e);
-    assert!(first.contains("ZOOM 1/3") && first.contains("▎ 1") && first.contains("▏ 3"));
+    assert!(first.contains("ZOOM 1/3") && first.contains('▏'));
+    assert!(first.lines().next().unwrap().starts_with("▎ 1  example"));
     e.command("zoom");
     let normal = draw(&mut e);
     assert!(normal.contains("example"));
@@ -1205,4 +1207,51 @@ fn zoom_rail_tracks_focus_and_restores_text_origin() {
     e.draw_at(&mut narrow, 22, 10).unwrap();
     let narrow = String::from_utf8(narrow).unwrap();
     assert!(narrow.contains("ZOOM 1/3") && !narrow.contains('▎'));
+}
+
+#[test]
+fn tree_auto_close_is_optional_and_only_follows_successful_opens() {
+    for (enabled, keys) in [
+        (false, "\n"),
+        (true, "\n"),
+        (true, "v"),
+        (true, "s"),
+        (true, "/demo\n"),
+    ] {
+        let project = Project::new();
+        let file = project.file("demo.txt", "hello");
+        let mut e = editor("original");
+        if enabled {
+            e.command("lua require('vimacs.tree').setup{close_on_open=true}");
+        }
+        let mut tree = TreePlugin::new(e.lua.clone(), &project.0).unwrap();
+        tree.toggle().unwrap();
+        e.tree = Some(tree);
+        for c in keys.chars() {
+            let code = if c == '\n' {
+                KeyCode::Enter
+            } else {
+                KeyCode::Char(c)
+            };
+            e.key(KeyEvent::new(code, KeyModifiers::NONE), 28);
+        }
+        assert_eq!(e.doc.path.as_ref(), Some(&file));
+        let tree = e.tree.as_ref().unwrap();
+        assert_eq!(tree.visible, !enabled);
+        assert!(!tree.focused);
+    }
+    let project = Project::new();
+    let folder = project.0.join("src");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("invalid.txt"), [0xff]).unwrap();
+    let mut e = editor("untouched");
+    e.command("lua require('vimacs.tree').setup{close_on_open=true}");
+    let mut tree = TreePlugin::new(e.lua.clone(), &project.0).unwrap();
+    tree.toggle().unwrap();
+    e.tree = Some(tree);
+    for code in [KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+        e.key(KeyEvent::new(code, KeyModifiers::NONE), 28);
+        assert!(e.tree.as_ref().is_some_and(|t| t.visible && t.focused));
+    }
+    assert!(e.message.contains("Open error"), "{}", e.message);
 }

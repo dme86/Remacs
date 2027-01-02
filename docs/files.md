@@ -112,8 +112,7 @@ Swapping while zoomed restores the split layout.
 
 Press **Ctrl+W z** or **Leader w z** to fill the editing area with the
 focused split. Press it again to restore the previous layout and pane sizes.
-The left edge shows the expanded split between small numbered tabs for the
-other views. These numbers follow the window order. **ZOOM 2/3** in the
+A single colored column marks the zoomed view beside the line numbers. **ZOOM 2/3** in the
 status line means the second of three views is maximized. Narrow panes
 under 24 columns keep the status indicator alone.
 The footer changes from **Zoom** to **Restore**. You can also use `:zoom`.
@@ -181,8 +180,13 @@ require("vimacs.tree").setup {
   horizontal_key = "s",
   icons = "nerd",          -- "unicode" (default), "nerd", "none"
   guides = true,
+  close_on_open = true,    -- default false
 }
 ```
+
+With `close_on_open = true`, the sidebar closes after a file opens successfully
+from the tree or its finder, including splits. Opening a folder, cancelling
+the finder or failing to open a file keeps the sidebar visible.
 
 For `nerd`, select a Nerd Font in your terminal. Use `unicode` if you see
 empty squares. Choose two distinct printable keys for the tree. Finder

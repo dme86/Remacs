@@ -42,7 +42,7 @@ end
 
 local defaults = {
   vertical = "right", horizontal = "below", vertical_key = "v", horizontal_key = "s",
-  icons = "unicode", guides = true,
+  icons = "unicode", guides = true, close_on_open = false,
 }
 tree.options = tree.options or defaults
 
@@ -59,6 +59,7 @@ local function configure(opts)
   assert(next.vertical == "right" or next.vertical == "left", "vertical expects right or left")
   assert(next.horizontal == "above" or next.horizontal == "below", "horizontal expects above or below")
   assert(next.icons == "unicode" or next.icons == "nerd" or next.icons == "none", "icons expects unicode, nerd or none")
+  assert(type(next.close_on_open) == "boolean", "close_on_open expects a boolean")
   assert(type(next.guides) == "boolean", "guides expects a boolean")
   assert(next.vertical_key ~= next.horizontal_key, "Split keys must differ")
   for _, key in ipairs({next.vertical_key, next.horizontal_key}) do

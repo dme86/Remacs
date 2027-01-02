@@ -1947,7 +1947,7 @@ impl Editor {
                 self.doc.col = 0;
             }
             if let Some(tree) = &mut self.tree {
-                tree.leave();
+                tree.file_opened();
             }
         }
     }
@@ -3156,11 +3156,7 @@ impl Editor {
         let fold_width =
             self.signs
                 .fold_width(self.buffer_ids[self.active_slot], pane_width, base_gutter);
-        let rail_width = if self.window_zoomed && pane_width >= 24 {
-            3
-        } else {
-            0
-        };
+        let rail_width = usize::from(self.window_zoomed && pane_width >= 24);
         let gutter_width = base_gutter + fold_width + rail_width;
         let text_width = pane_width.saturating_sub(gutter_width);
         let window_layout: Vec<_> = layout
