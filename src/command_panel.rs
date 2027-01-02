@@ -5,6 +5,15 @@ pub(super) fn hint(name: &str) -> String {
     let description = match name {
         "help" | "h" => "Search offline help · TOPIC",
         "context_help" => "Show actions for the cursor",
+        "org" => "Org outline · :help org",
+        "agenda" | "org agenda" => "Search open tasks · today, week or all",
+        "agenda today" => "Overdue and today",
+        "agenda week" => "Overdue and the next seven days",
+        "capture" | "org capture" => "Append a task to the Org inbox",
+        "org-todo" | "org todo" => "Cycle task status",
+        "org-deadline" | "org-schedule" | "org deadline" | "org schedule" => {
+            "Set date · YYYY-MM-DD, today or tomorrow"
+        }
         "plugins" => "Browse bundled and Git plugins",
         "plugins add" => "Install a trusted plugin · NAME REPO",
         "plugins check" => "Check Git plugins for updates",

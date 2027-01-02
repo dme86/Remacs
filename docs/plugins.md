@@ -8,6 +8,7 @@ while it has focus to close it. You have just used a plugin without installing a
 
 | Bundled module | Try it | What it does |
 | --- | --- | --- |
+| [org](org.md) | `:agenda` | Organize notes, tasks and dates |
 | tree | `:tree` | Browse project files |
 | toggleterm | **Ctrl+T** | Open a shell in your project |
 | mason | `:mason` | Manage language servers |

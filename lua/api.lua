@@ -133,6 +133,12 @@ function r.keymap.set(mode, keys, callback)
   register(mappings, mode .. ":" .. normalize(keys), { callback = callback })
   prefix_dirty = true
 end
+function r.keymap.filetype(ext,key,callback)
+  assert(ext:match("^[%w_]+$") and not key:find("%s"),"expected extension and single key")
+  assert(type(callback)=="function" or type(callback)=="string","expected callback or command")
+  register(mappings,"normal@"..ext:lower()..":"..normalize(key),{callback=callback})
+  prefix_dirty=true
+end
 function r.keymap.del(mode, keys)
   register(mappings, mode .. ":" .. normalize(keys), { deleted = true })
   prefix_dirty = true
@@ -217,7 +223,8 @@ end
 
 local function lookup(mode, keys)
   if prefix_dirty then rebuild() end
-  local exact = bindings[mode .. ":" .. keys] or bindings["global:" .. keys]
+  local scoped = mode=="normal" and bindings["normal@"..(r._context.filetype or "")..":"..keys]
+  local exact = scoped or bindings[mode .. ":" .. keys] or bindings["global:" .. keys]
   if exact then return exact, false end
   return nil, prefix_index[mode .. ":" .. keys] or prefix_index["global:" .. keys] or false
 end
@@ -380,6 +387,15 @@ function r.buffer.set_cursor(id, row, col)
   assert(type(row) == "number" and row >= 1 and row % 1 == 0, "row must be a positive integer")
   assert(type(col) == "number" and col >= 1 and col % 1 == 0, "column must be a positive integer")
   queue({ kind = "cursor", id = id or r.buffer.current(), row = row, col = col })
+end
+function r.fs.snapshot(path) return r._snapshot(path) end
+function r.fs.update(snapshot,lines)
+  assert(#lines>0,"expected at least one line")
+  queue({kind="file_update",path=snapshot.path,id=snapshot.id,revision=snapshot.revision,
+    exists=snapshot.exists,expected=copy(snapshot.lines),lines=copy(lines)})
+end
+function r.buffer.visit(path,row,split)
+  queue({kind="visit",path=path,row=row or 1,split=split})
 end
 function r.buffer.open(path)
   assert(type(path) == "string" and path ~= "", "path must be nonempty")
@@ -627,7 +643,7 @@ local function transaction(owners, callback)
 end
 
 function r._load_module(name, reload)
-  local bundled = { gitsigns = true, tree = true, toggleterm = true, lsp = true, mason = true, defaults = true }
+  local bundled = { org=true, gitsigns = true, tree = true, toggleterm = true, lsp = true, mason = true, defaults = true }
   if bundled[name] then name = "vimacs." .. name end
   if not reload and package.loaded[name] then return package.loaded[name] end
   local prior = lifecycle[name]
@@ -798,7 +814,7 @@ function r.ui.statusline(text)
   resource("status",{text=text})
 end
 local function view(opts,position,select_item)
-  local lines=opts.lines
+  local lines=opts.lines or {}
   assert(type(opts.title or "")=="string" and type(opts.position or position)=="string","expected title and position strings")
   for _,size in ipairs({opts.width or 70,opts.height or 50}) do
     assert(math.type(size)=="integer" and size>=1 and size<=100,"expected 1..100 percent")
@@ -809,6 +825,8 @@ local function view(opts,position,select_item)
   serial=serial+1
   local id=serial
   resource("view",{id=id,title=opts.title or "Esc to close",lines=copy(lines),token=token,
+    input=opts.input==true,searchable=opts.searchable==true,query=opts.query or "",
+    previews=copy(opts.previews or {}),keys=copy(opts.keys or {}),selected=opts.selected or 1,
     position=opts.position or position,width=opts.width or 70,height=opts.height or 50})
   return id
 end
@@ -819,12 +837,17 @@ end
 function r.ui.float(opts) return view(opts,"center") end
 function r.ui.popup(opts) return view(opts,"top") end
 function r.ui.panel(opts) return view(opts,"bottom") end
+function r.ui.input(opts,callback)
+  local o=copy(opts)
+  o.input,o.height=true,10
+  return view(o,"center",function(data) if data.value then callback(data.value) end end)
+end
 function r.ui.picker(opts,callback)
-  assert(type(callback)=="function" and #opts.lines>0,"expected choices and callback")
+  assert(type(callback)=="function" and (#opts.lines>0 or opts.searchable),"expected choices and callback")
   for _,line in ipairs(opts.lines) do assert(type(line)=="string","expected a string") end
   local items=copy(opts.lines)
   return view(opts,"center",function(data)
-    if data.index then callback(items[data.index],data.index) end
+    if data.index or data.key then callback(items[data.index],data.index,data) end
   end)
 end
 

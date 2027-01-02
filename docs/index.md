@@ -15,6 +15,7 @@ you back to navigation. **Space** shows the next keys you can press.
 - [Edit a block of text](editing.md) — move lines, search, replace and copy to other apps.
 - [Work on two files](files.md) — browse a folder, switch buffers and split the screen.
 - [Preview Markdown](markdown.md) — watch a table update as you type.
+- [Organize notes and tasks](org.md) — capture ideas and review your agenda.
 - [Understand unfamiliar code](code.md) — follow a function call and come back.
 - [Set up a language server](servers.md) — connect Vimacs to your language tools.
 - [Run a shell or open Git](terminal.md) — check a project without leaving the editor.

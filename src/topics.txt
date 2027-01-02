@@ -7,7 +7,7 @@ Try :help split or :help search. F1 shows actions for the cursor.
 Split
 :vsplit FILE opens a file to the right. :split FILE opens it below.
 Ctrl+W v or Ctrl+W s splits the current buffer.
-Tab changes windows when the tree is hidden. Ctrl+W w always cycles.
+Tab changes windows outside Org when the tree is hidden. Ctrl+W w always cycles.
 Ctrl+W z or :zoom maximizes a split or restores its size.
 :w saves this buffer. :close closes just the window. :wq quits the editor.
 
@@ -80,3 +80,18 @@ Cursor blinking
 :cursor blink off keeps a steady block. :cursor blink terminal uses the terminal default.
 :cursor interval 600 sets the duration of a phase in milliseconds.
 :cursor timeout 5 stops blinking after five idle seconds. Set it to 0 for no timeout.
+
+Org
+Open a .org file. Stars set heading depth. Enter cycles a heading or checkbox.
+Tab folds a section. Shift+Tab toggles all. Ctrl+W w changes windows.
+Alt+Up/Down moves a subtree. Alt+Left/Right promotes or demotes it.
+Leader o t cycles status. Leader o s schedules. Leader o d adds a deadline.
+:org deadline tomorrow and :org schedule YYYY-MM-DD also work.
+Leader o a opens :agenda. Leader o c opens :capture.
+
+Agenda and capture
+:capture appends a task to ~/org/inbox.org without leaving your document.
+:agenda [today|week|all] searches ~/org and open .org files.
+Type to filter, arrows to select, Enter to open, Ctrl+V/S for splits.
+Ctrl+D today, Ctrl+W week, Ctrl+A all, Ctrl+T cycles status.
+Dirty buffers stay unsaved. Use :w in the target buffer to save.

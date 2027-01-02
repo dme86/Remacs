@@ -126,6 +126,12 @@ pub(super) struct Resources {
     workers: Vec<thread::JoinHandle<()>>,
 }
 struct View {
+    input: bool,
+    searchable: bool,
+    query: String,
+    previews: Vec<Vec<String>>,
+    keys: Vec<String>,
+    matches: Vec<usize>,
     owner: String,
     title: String,
     lines: Vec<String>,
@@ -134,6 +140,26 @@ struct View {
     height: usize,
     token: Option<u64>,
     selected: usize,
+}
+
+impl View {
+    fn filter(&mut self) {
+        self.matches = self
+            .lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                (self.query.is_empty() || matches_buffer(l, &self.query)).then_some(i)
+            })
+            .collect();
+        self.selected = self.selected.min(self.matches.len().saturating_sub(1));
+    }
+    fn append(&mut self, s: &str) {
+        self.query.push_str(s);
+        self.query = clean(std::mem::take(&mut self.query));
+        self.selected = 0;
+        self.filter();
+    }
 }
 
 fn clean(s: String) -> String {
@@ -149,6 +175,16 @@ impl Drop for Resources {
     }
 }
 impl Resources {
+    pub fn paste(&mut self, text: &str) {
+        if let Some(v) = self
+            .views
+            .values_mut()
+            .next_back()
+            .filter(|v| v.input || v.searchable)
+        {
+            v.append(&text.lines().collect::<Vec<_>>().join(" "));
+        }
+    }
     pub fn pending(&self) -> bool {
         !self.jobs.is_empty()
     }
@@ -170,7 +206,11 @@ impl Resources {
             return Ok(());
         }
         let width = (w * v.width / 100).clamp(4, w);
-        let height = (h * v.height / 100).clamp(2, h);
+        let height = if v.input {
+            2
+        } else {
+            (h * v.height / 100).clamp(2, h)
+        };
         let x = match v.position.as_str() {
             "left" => 0,
             "right" => w - width,
@@ -181,14 +221,40 @@ impl Resources {
             "bottom" => h - height,
             _ => (h - height) / 2,
         };
-        let start = v.selected.saturating_sub(height - 2);
+        let header = 1 + usize::from(v.searchable || v.input);
+        let start = (v.selected + header + 1).saturating_sub(height);
+        let preview = v
+            .matches
+            .get(v.selected)
+            .and_then(|i| v.previews.get(*i))
+            .filter(|_| width >= 72);
+        let prompt = format!("› {}▏", v.query);
         for i in 0..height {
+            let pos = (start + i).saturating_sub(header);
             let line = if i == 0 {
                 &v.title
+            } else if i < header {
+                &prompt
+            } else if v.searchable && v.matches.is_empty() && i == header {
+                "No matches"
             } else {
-                v.lines.get(start + i - 1).map_or("", String::as_str)
+                v.matches.get(pos).map_or("", |n| v.lines[*n].as_str())
             };
-            let active = i > 0 && start + i - 1 == v.selected && v.token.is_some();
+            let active =
+                i >= header && pos == v.selected && v.token.is_some() && !v.matches.is_empty();
+            let rendered = if let Some(lines) = preview.filter(|_| i >= header) {
+                let left = width * 3 / 5;
+                format!(
+                    "{} │ {}",
+                    fit_cells(line, left),
+                    fit_cells(
+                        lines.get(i - header).map_or("", String::as_str),
+                        width - left - 3
+                    )
+                )
+            } else {
+                fit_cells(line, width)
+            };
             queue!(
                 out,
                 MoveTo(x as u16, (y + i) as u16),
@@ -200,7 +266,7 @@ impl Resources {
                     Color::DarkGrey
                 }),
                 SetForegroundColor(Color::White),
-                Print(fit_cells(line, width)),
+                Print(rendered),
                 ResetColor
             )?;
         }
@@ -341,7 +407,17 @@ impl Editor {
                     .into_iter()
                     .map(clean)
                     .collect();
-                let view = View {
+                let mut view = View {
+                    input: a.get("input")?,
+                    searchable: a.get("searchable")?,
+                    query: clean(a.get("query")?),
+                    keys: a.get("keys")?,
+                    matches: vec![],
+                    previews: a
+                        .get::<Vec<String>>("previews")?
+                        .iter()
+                        .map(|s| s.lines().map(|l| clean(l.into())).collect())
+                        .collect(),
                     owner,
                     title: clean(a.get("title")?),
                     lines,
@@ -349,8 +425,9 @@ impl Editor {
                     width: a.get::<usize>("width")?.clamp(1, 100),
                     height: a.get::<usize>("height")?.clamp(1, 100),
                     token: a.get("token")?,
-                    selected: 0,
+                    selected: a.get::<usize>("selected")?.saturating_sub(1),
                 };
+                view.filter();
                 self.extensions.views.insert(id, view);
                 self.screen.size = None;
             }
@@ -450,27 +527,58 @@ impl Editor {
         let Some((&id, v)) = self.extensions.views.iter_mut().next_back() else {
             return false;
         };
+        let typing = v.input || v.searchable;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let action = match key.code {
+            KeyCode::Char(c) if ctrl && v.keys.contains(&c.to_string()) => Some(c.to_string()),
+            _ => None,
+        };
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => v.selected = v.selected.saturating_sub(1),
+            KeyCode::Esc | KeyCode::Enter => (),
+            _ if action.is_some() => (),
+            KeyCode::Char(c) if typing && !ctrl => {
+                v.append(&c.to_string());
+                return true;
+            }
+            KeyCode::Backspace if typing => {
+                v.query.pop();
+                v.selected = 0;
+                v.filter();
+                return true;
+            }
+            KeyCode::Char(_) if ctrl => return true,
+            KeyCode::Up | KeyCode::Char('k') => {
+                v.selected = v.selected.saturating_sub(1);
+                return true;
+            }
             KeyCode::Down | KeyCode::Char('j') => {
-                v.selected = (v.selected + 1).min(v.lines.len().saturating_sub(1))
+                v.selected = (v.selected + 1).min(v.matches.len().saturating_sub(1));
+                return true;
             }
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => {
-                let token = v.token;
-                let selected = v.selected;
-                self.extensions.views.remove(&id);
-                self.screen.size = None;
-                if let Some(token) = token {
-                    self.emit_lua(&format!("job-{token}"), |data| {
-                        if key.code == KeyCode::Enter {
-                            data.set("index", selected + 1)?;
-                        }
-                        Ok(())
-                    });
-                    self.drain_lua_actions();
+            KeyCode::Char('q') => (),
+            _ => return true,
+        }
+        let selected = v.matches.get(v.selected).copied();
+        if key.code == KeyCode::Enter && v.searchable && selected.is_none() {
+            return true;
+        }
+        let v = self.extensions.views.remove(&id).unwrap();
+        self.screen.size = None;
+        if let Some(token) = v.token {
+            self.emit_lua(&format!("job-{token}"), |data| {
+                if key.code == KeyCode::Enter || action.is_some() {
+                    data.set("query", v.query.as_str())?;
+                    data.set("position", v.selected + 1)?;
+                    data.set("key", action)?;
+                    if v.input {
+                        data.set("value", v.query.as_str())?;
+                    } else if let Some(n) = selected {
+                        data.set("index", n + 1)?;
+                    }
                 }
-            }
-            _ => {}
+                Ok(())
+            });
+            self.drain_lua_actions();
         }
         true
     }

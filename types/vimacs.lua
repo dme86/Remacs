@@ -10,7 +10,19 @@
 ---@field col integer One-based Unicode character
 ---@class VimacsDraft: VimacsBuffer
 ---@field lines string[] Editable copy, committed as one undo step
+---@class VimacsSnapshot
+---@field path string
+---@field lines string[]
+---@field exists boolean
+---@field dirty boolean
+---@field id? integer
+---@field revision integer
 ---@class VimacsView
+---@field searchable? boolean
+---@field previews? string[]
+---@field keys? string[] Ctrl combinations, lower-case letters
+---@field query? string
+---@field selected? integer
 ---@field lines string[]
 ---@field title? string
 ---@field position? 'center'|'top'|'bottom'|'left'|'right'
@@ -72,6 +84,17 @@ function vimacs.buffer.set_lines(id,lines) end
 function vimacs.buffer.set_cursor(id,row,col) end
 function vimacs.buffer.insert(id,text) end
 function vimacs.buffer.open(path) end
+---@param path string
+---@param row integer
+---@param split? 'horizontal'|'vertical'
+function vimacs.buffer.visit(path,row,split) end
+vimacs.fs = {}
+---@param path string
+---@return VimacsSnapshot
+function vimacs.fs.snapshot(path) end
+---@param snapshot VimacsSnapshot
+---@param lines string[]
+function vimacs.fs.update(snapshot,lines) end
 function vimacs.buffer.switch(id) end
 function vimacs.buffer.close(id,force) end
 vimacs.ui = {}
@@ -85,13 +108,19 @@ function vimacs.ui.popup(opts) end
 ---@return integer id Available after 0.3.0
 function vimacs.ui.panel(opts) end
 ---@param opts VimacsView
----@param callback fun(text:string,index:integer)
+---@param callback fun(text:string|nil,index:integer|nil,event:{key:string|nil,query:string,position:integer})
 ---@return integer id Available after 0.3.0
 function vimacs.ui.picker(opts,callback) end
 ---@param id integer|nil
 ---@param rows VimacsSign[]
 function vimacs.ui.gutter(id,rows) end
 function vimacs.ui.validate_sign(style) end
+---@param opts {title:string,query?:string,width?:integer}
+---@param callback fun(value:string)
+---@return integer
+function vimacs.ui.input(opts,callback) end
+---@param id integer|nil
+---@param rows {row:integer,text:string,color?:string,hidden?:boolean,conceal?:integer}[]
 function vimacs.ui.decorate(id,rows) end
 function vimacs.ui.statusline(text) end
 function vimacs.ui.clear() end
@@ -125,6 +154,10 @@ function vimacs.commands.run(name,args) end
 function vimacs.commands.list() end
 vimacs.keymap = {}
 function vimacs.keymap.set(mode,keys,callback) end
+---@param ext string File extension without dot
+---@param key string Single Normal-mode key
+---@param callback string|function
+function vimacs.keymap.filetype(ext,key,callback) end
 function vimacs.keymap.del(mode,keys) end
 function vimacs.keymap.leader() end
 function vimacs.keymap.winmod() end

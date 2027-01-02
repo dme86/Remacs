@@ -14,7 +14,7 @@ out.mkdir(exist_ok=True)
 repo = "https://github.com/dme86/vimacs"
 groups = {
     "Start here": ["index", "install", "first-file"],
-    "Everyday editing": ["editing", "files", "markdown", "code", "servers", "terminal", "plugins"],
+    "Everyday editing": ["editing", "files", "markdown", "org", "code", "servers", "terminal", "plugins"],
     "Plugin development": ["api", "lua-api"],
     "Reference": ["keys", "development", "releases"],
 }

@@ -487,3 +487,31 @@ Run the project's regular checks after changing the API or bundled plugins:
 Runtime tests cover shared module state, command/key/hook dispatch and reload
 behavior. Editor tests exercise Lua-driven editing and its integration with
 existing buffer, undo and modal keybinding behavior.
+
+## File-aware UI and edits
+
+On main after v0.4.0, the bundled [Org plugin](../plugins/org.lua) uses these
+public API v1 additions. They share the normal callback and ownership rules.
+
+- `vimacs.keymap.filetype("org", "tab", callback)` overrides one Normal key
+  for a filename extension. The callback can also be a registered command name.
+- `vimacs.ui.input({title="Name",query=""}, callback)` passes one line on
+  Enter. Esc cancels. Bracketed paste joins multiple lines with spaces.
+- `vimacs.ui.picker` accepts `searchable=true`, an initial query, a one-based
+  selected position, parallel multiline previews and Ctrl keys such as
+  `keys={"t"}`. The callback receives the original line, original index and
+  an event with query, filtered position and optional key. A Ctrl action can
+  fire with no matches, in which case both line and index are nil.
+- `vimacs.ui.decorate(id, rows)` accepts optional color (#RRGGBB), hidden
+  (skip this row in the viewport) and conceal (replace this many leading
+  characters with spaces and a bullet on inactive colored lines). Include
+  text, even if empty. Pass an empty list to remove the owner's rows.
+- `vimacs.buffer.visit(path, row, split)` opens a one-based line. Omit split
+  for the active window or use "vertical" or "horizontal".
+- `vimacs.fs.snapshot(path)` reads a regular file up to 2 MiB, preferring
+  an open document. Missing files yield one empty line and exists=false.
+  Keep the snapshot unchanged. Pass a separate line array to
+  `vimacs.fs.update(snapshot, lines)`. The deferred host action checks buffer
+  identity, revision and original text. Dirty buffers stay dirty. Clean or
+  closed files are saved, creating missing parent folders for closed files.
+  Each file update is independent. A later action failure cannot undo a disk write.

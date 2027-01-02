@@ -173,9 +173,16 @@ struct ResultSet {
     changes: Changes,
     checked: Instant,
 }
+struct Decoration {
+    text: String,
+    color: Option<Color>,
+    hidden: bool,
+    conceal: usize,
+}
+
 #[derive(Default)]
 pub(super) struct State {
-    notes: std::collections::BTreeMap<(String, u64), HashMap<usize, String>>,
+    notes: std::collections::BTreeMap<(String, u64), HashMap<usize, Decoration>>,
     subscribers: HashMap<String, bool>,
     comparisons: [Comparison; 2],
     layers: std::collections::BTreeMap<(String, u64), HashMap<usize, Sign>>,
@@ -188,6 +195,67 @@ struct Comparison {
 }
 
 impl State {
+    fn decorations(&self, id: u64, row: usize) -> impl Iterator<Item = &Decoration> {
+        self.notes
+            .iter()
+            .filter(move |((_, b), _)| *b == id)
+            .filter_map(move |(_, m)| m.get(&row))
+    }
+    pub fn hidden(&self, id: u64, row: usize) -> bool {
+        self.decorations(id, row).any(|d| d.hidden)
+    }
+    pub fn viewport(&self, id: u64, top: usize, cursor: usize, height: usize) -> Vec<usize> {
+        (top..)
+            .filter(|&r| r == cursor || !self.hidden(id, r))
+            .take(height)
+            .collect()
+    }
+    pub fn step(&self, id: u64, from: usize, count: usize, down: bool, len: usize) -> usize {
+        if self.notes.is_empty() {
+            return if down {
+                from.saturating_add(count).min(len - 1)
+            } else {
+                from.saturating_sub(count)
+            };
+        }
+        let mut row = from;
+        let mut dest = row;
+        let mut remaining = count;
+        while remaining > 0 {
+            if down && row + 1 < len {
+                row += 1;
+            } else if !down && row > 0 {
+                row -= 1;
+            } else {
+                break;
+            }
+            if !self.hidden(id, row) {
+                dest = row;
+                remaining -= 1;
+            }
+        }
+        dest
+    }
+    pub fn styled(
+        &self,
+        id: u64,
+        row: usize,
+        line: &[char],
+        active: bool,
+        start: usize,
+        width: usize,
+    ) -> Option<(Color, String)> {
+        let d = self.decorations(id, row).find(|d| d.color.is_some())?;
+        let text = if !active && d.conceal > 0 && d.conceal <= line.len() {
+            let mut display = line.to_vec();
+            display[..d.conceal].fill(' ');
+            display[d.conceal - 1] = '•';
+            render_line(&display, start, width)
+        } else {
+            render_line(line, start, width)
+        };
+        Some((d.color?, text))
+    }
     pub fn note(&self, id: u64, row: usize, width: usize) -> String {
         if width < 2 {
             return String::new();
@@ -195,7 +263,7 @@ impl State {
         let mut out = String::new();
         for ((_, buffer), lines) in &self.notes {
             if *buffer == id {
-                if let Some(text) = lines.get(&row) {
+                if let Some(text) = lines.get(&row).map(|d| &d.text).filter(|s| !s.is_empty()) {
                     out.push_str("  ");
                     out.push_str(text);
                 }
@@ -253,7 +321,23 @@ impl Editor {
                         .filter(|ch| !ch.is_control())
                         .take(512)
                         .collect();
-                    notes.insert(row, text);
+                    let color = item
+                        .get::<Option<String>>("color")?
+                        .map(|s| {
+                            number_style::parse_rgb(&s)
+                                .map(|[r, g, b]| Color::Rgb { r, g, b })
+                                .ok_or_else(|| mlua::Error::external("expected #RRGGBB"))
+                        })
+                        .transpose()?;
+                    notes.insert(
+                        row,
+                        Decoration {
+                            text,
+                            color,
+                            hidden: item.get::<Option<bool>>("hidden")?.unwrap_or_default(),
+                            conceal: item.get::<Option<usize>>("conceal")?.unwrap_or_default(),
+                        },
+                    );
                 }
                 self.signs.notes.insert((owner, id), notes);
             }

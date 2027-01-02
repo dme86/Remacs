@@ -158,6 +158,7 @@ impl LuaRuntime {
             ("lsp", include_str!("../plugins/lsp.lua")),
             ("toggleterm", include_str!("../plugins/toggleterm.lua")),
             ("tree", include_str!("../plugins/tree.lua")),
+            ("org", include_str!("../plugins/org.lua")),
             ("gitsigns", include_str!("../plugins/gitsigns.lua")),
             ("defaults", include_str!("../lua/defaults.lua")),
         ] {

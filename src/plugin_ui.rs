@@ -5,12 +5,13 @@ use mlua::Table;
 use plugin_manager::{Event as PluginEvent, Spec};
 
 const HELP: &str = "Plugins: Enter open/install · Ctrl+U update · Ctrl+R check · Ctrl+S sync";
-const BUNDLED: [(&str, &str); 5] = [
+const BUNDLED: [(&str, &str); 6] = [
     ("mason", "mason"),
     ("lsp", "diagnostics"),
     ("toggleterm", "terminal"),
     ("tree", "tree"),
     ("gitsigns", "gitsigns"),
+    ("org", "agenda"),
 ];
 
 fn bundled_matches(query: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -475,7 +476,7 @@ mod tests {
         editor.plugin_picker.as_mut().unwrap().query = "lsp".into();
         assert_eq!(editor.plugin_view(90).unwrap().matches[0], view.matches[1]);
         editor.plugin_picker.as_mut().unwrap().query.clear();
-        assert_eq!((view.total_matches, view.scanned, view.selected), (5, 5, 1));
+        assert_eq!((view.total_matches, view.scanned, view.selected), (6, 6, 1));
         terminal.process(&frame(&mut editor));
         let visible = terminal.screen().contents();
         assert!(visible.contains("PLUGINS"));

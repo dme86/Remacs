@@ -28,6 +28,8 @@ mod markdown;
 mod mason;
 mod mason_plugin;
 mod number_style;
+#[cfg(test)]
+mod org_tests;
 mod plugin_lock;
 mod plugin_manager;
 #[cfg(test)]
@@ -2014,6 +2016,7 @@ impl Editor {
     fn pasted(&mut self, text: &str) {
         self.cursor.restart();
         if self.extensions.visible() {
+            self.extensions.paste(text);
             return;
         }
         if self.lsp.cancel_tools() {
@@ -2415,6 +2418,11 @@ impl Editor {
             .retain(|name| !name.contains(char::is_whitespace) && !name.contains(char::is_control));
         names.extend(["lua", "luafile", "reload"].map(String::from));
         for (root, options) in [
+            (
+                "org",
+                "todo check fold all up down promote demote deadline schedule capture agenda",
+            ),
+            ("agenda", "today week all"),
             ("terminal", "safe default top bottom left right float"),
             ("plugins", "add check install remove sync update"),
             ("gitsigns", "on off toggle index head refresh next prev"),
@@ -2855,6 +2863,9 @@ impl Editor {
         // Tab only changes focus, including the indistinguishable Ctrl+I byte
         // from legacy terminals. Explicit Ctrl+I and Alt+Right still use Lua.
         if self.mode == Mode::Normal && key.code == KeyCode::Tab && key.modifiers.is_empty() {
+            if self.dispatch_lua_key(key, page_height) {
+                return;
+            }
             if let Some(tree) = &mut self.tree {
                 if tree.visible {
                     tree.focus();
@@ -2997,7 +3008,16 @@ impl Editor {
             self.scroll_row = self.doc.row;
         }
         if height > 0 && self.doc.row >= self.scroll_row + height {
-            self.scroll_row = self.doc.row - height + 1;
+            self.scroll_row = self
+                .signs
+                .step(
+                    self.buffer_ids[self.active_slot],
+                    self.doc.row,
+                    height - 1,
+                    false,
+                    self.doc.lines.len(),
+                )
+                .max(self.scroll_row);
         }
         let column = visual_column(&self.doc.line()[..self.doc.col]);
         if column < self.scroll_col {
@@ -3231,10 +3251,17 @@ impl Editor {
             }
         }
 
+        let buffer_id = self.buffer_ids[self.active_slot];
+        let visible =
+            self.signs
+                .viewport(buffer_id, self.scroll_row, self.doc.row, status_y - pane_y);
         let local_cursor = (
             gutter_width
                 + visual_column(&self.doc.line()[..self.doc.col]).saturating_sub(self.scroll_col),
-            self.doc.row.saturating_sub(self.scroll_row),
+            visible
+                .iter()
+                .position(|&i| i == self.doc.row)
+                .unwrap_or_default(),
         );
         let screen_cursor = (pane_x + local_cursor.0, pane_y + local_cursor.1);
         let completion_rect =
@@ -3417,7 +3444,7 @@ impl Editor {
 
         let diagnostics = self.lsp.diagnostics(&self.doc);
         for y in pane_y..status_y {
-            let index = y - pane_y + self.scroll_row;
+            let index = visible[y - pane_y];
             let line = self.doc.lines.get(index);
             let content = line.map(Vec::as_slice);
             let active = index == self.doc.row && line.is_some();
@@ -3500,6 +3527,16 @@ impl Editor {
                             )?;
                         }
                         queue!(output, ResetColor)?;
+                    } else if let Some((color, text)) = self.signs.styled(
+                        buffer_id,
+                        index,
+                        line,
+                        active,
+                        self.scroll_col,
+                        text_width,
+                    ) {
+                        visible_width = UnicodeWidthStr::width(text.as_str());
+                        queue!(output, SetForegroundColor(color), Print(text))?;
                     } else if let Some(spans) = self
                         .syntax
                         .spans(&self.doc, index)
@@ -5957,7 +5994,7 @@ mod tests {
                 .iter()
                 .filter(|s| s.contains("bundled"))
                 .count(),
-            5
+            6
         );
         press_chars(&mut editor, "mason");
         press(&mut editor, KeyCode::Enter);

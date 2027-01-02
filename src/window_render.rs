@@ -202,8 +202,9 @@ fn paint_pane(
     let revision_changed = cache.revision != Some(doc.revision);
     cache.lines.resize_with(height, || None);
     let mut touched = Vec::new();
+    let visible = signs.viewport(buffer_id, scroll_row, cursor_row, height);
     for (y, cached_line) in cache.lines.iter_mut().enumerate() {
-        let index = y + scroll_row;
+        let index = visible[y];
         let y = y + rect.y;
         let line = doc.lines.get(index);
         let content = line.map(Vec::as_slice);
@@ -236,7 +237,14 @@ fn paint_pane(
             }
             let mut used = 0;
             if let Some(line) = line {
-                if let Some(spans) = syntax.spans(doc, index).filter(|spans| !spans.is_empty()) {
+                if let Some((color, text)) =
+                    signs.styled(buffer_id, index, line, active, scroll_col, text_width)
+                {
+                    used = UnicodeWidthStr::width(text.as_str());
+                    queue!(output, SetForegroundColor(color), Print(text))?;
+                } else if let Some(spans) =
+                    syntax.spans(doc, index).filter(|spans| !spans.is_empty())
+                {
                     for (color, text) in render_color_line(line, spans, scroll_col, text_width) {
                         used += UnicodeWidthStr::width(text.as_str());
                         queue!(output, SetForegroundColor(color), Print(text))?;

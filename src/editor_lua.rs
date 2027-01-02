@@ -81,6 +81,7 @@ impl Editor {
     fn lua_context(&self, page_height: usize) -> mlua::Result<Table> {
         let lua = self.lua.lua();
         let context = lua.create_table()?;
+        context.set("filetype", self.file_extension())?;
         context.set("current", self.buffer_ids[self.active_slot])?;
         context.set("mode", self.mode_name())?;
         context.set("visual_line", self.mode == Mode::VisualLine)?;
@@ -190,20 +191,71 @@ impl Editor {
                 "_preflight",
                 scope.create_function(|_, actions: Table| self.preflight_lifecycle(actions))?,
             )?;
+            api.set(
+                "_snapshot",
+                scope.create_function(|lua, path: String| {
+                    let path = path_identity(Path::new(&path));
+                    let meta = match std::fs::metadata(&path) {
+                        Ok(m) if m.is_file() && m.len() <= 2_097_152 => true,
+                        Ok(_) => {
+                            return Err(mlua::Error::external("expected regular file up to 2 MiB"))
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+                        Err(e) => return Err(mlua::Error::external(e)),
+                    };
+                    let result = lua.create_table()?;
+                    result.set("path", path.to_string_lossy().as_ref())?;
+                    result.set("exists", meta)?;
+                    let disk;
+                    let doc = if let Some(i) = self.named_slot(&path) {
+                        result.set("id", self.buffer_ids[i])?;
+                        self.slot_doc(i)
+                    } else {
+                        disk = Document::open(path).map_err(mlua::Error::external)?;
+                        &disk
+                    };
+                    result.set("revision", doc.revision)?;
+                    result.set("dirty", doc.dirty)?;
+                    result.set(
+                        "lines",
+                        lua.create_sequence_from(
+                            doc.lines.iter().map(|l| l.iter().collect::<String>()),
+                        )?,
+                    )?;
+                    Ok(result)
+                })?,
+            )?;
             operation(&runtime)
         });
         // Do not leave an expired scoped callback reachable between dispatches.
+        api.set("_snapshot", Value::Nil)?;
         api.set("_get_lines", Value::Nil)?;
         api.set("_get_range", Value::Nil)?;
         api.set("_preflight", Value::Nil)?;
         result
     }
 
+    fn file_extension(&self) -> String {
+        self.doc
+            .path
+            .as_ref()
+            .and_then(|p| p.extension())
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    }
+
     pub(super) fn dispatch_lua_key(&mut self, key: KeyEvent, page_height: usize) -> bool {
         let Some(name) = key_notation(key) else {
             return false;
         };
-        if !self.lua.has_key(self.mode_name(), &name).unwrap_or(true) {
+        if !self.lua.has_key(self.mode_name(), &name).unwrap_or(true)
+            && !(self.mode == Mode::Normal
+                && self
+                    .lua
+                    .has_key(&format!("normal@{}", self.file_extension()), &name)
+                    .unwrap_or(true))
+        {
             return false;
         }
         let result = self.with_lua(page_height, |runtime| {
@@ -319,6 +371,61 @@ impl Editor {
         self.refresh_lua_catalog();
     }
 
+    fn update_file(&mut self, a: Table) -> mlua::Result<()> {
+        let path = PathBuf::from(a.get::<String>("path")?);
+        let index = self.named_slot(&path);
+        let expected = a.get::<Vec<String>>("expected")?;
+        let lines = a.get::<Vec<String>>("lines")?;
+        if lines.is_empty() || lines.iter().any(|s| s.contains(['\n', '\r'])) {
+            return Err(mlua::Error::external("invalid replacement lines"));
+        }
+        let mut disk = Document::open(path.clone()).map_err(mlua::Error::external)?;
+        let current = index.map_or(&disk, |i| self.slot_doc(i));
+        if index.map(|i| self.buffer_ids[i]) != a.get::<Option<u64>>("id")?
+            || current.revision != a.get::<u64>("revision")?
+            || path.exists() != a.get::<bool>("exists")?
+            || !current
+                .lines
+                .iter()
+                .map(|s| s.iter().collect::<String>())
+                .eq(expected)
+            || (!current.dirty && current.lines != disk.lines)
+        {
+            return Err(mlua::Error::external(
+                "file changed, refresh before updating",
+            ));
+        }
+        let lines: Vec<Vec<char>> = lines.iter().map(|s| s.chars().collect()).collect();
+        if let Some(i) = index {
+            let id = self.buffer_ids[i];
+            let doc = if i == self.active_slot {
+                self.remember();
+                &mut self.doc
+            } else {
+                let d = &mut self.slots[i].as_mut().unwrap().doc;
+                d.begin_change();
+                d
+            };
+            let dirty = doc.dirty;
+            mutate_document(doc, Some(lines), None, None);
+            if dirty {
+                self.message = format!("Updated unsaved buffer {} · :w to save", path.display());
+                return Ok(());
+            }
+            doc.save(None, false).map_err(mlua::Error::external)?;
+            self.lua_saved.push(id);
+            self.signs.saved(id);
+        } else {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(mlua::Error::external)?;
+            }
+            disk.lines = lines;
+            disk.save(None, false).map_err(mlua::Error::external)?;
+        }
+        self.message = format!("Saved {}", path.display());
+        Ok(())
+    }
+
     fn apply_lua_action(&mut self, action: Table) -> mlua::Result<()> {
         let kind: String = action.get("kind")?;
         match kind.as_str() {
@@ -333,6 +440,25 @@ impl Editor {
             }
             "message" => self.message = action.get("text")?,
             "plugin" => self.plugin_lua_action(action)?,
+            "visit" => {
+                let path = PathBuf::from(action.get::<String>("path")?);
+                let split = match action.get::<Option<String>>("split")?.as_deref() {
+                    Some("vertical") => Some((windows::Axis::Columns, false)),
+                    Some("horizontal") => Some((windows::Axis::Rows, false)),
+                    None => None,
+                    _ => return Err(mlua::Error::external("invalid split")),
+                };
+                let row = action.get::<usize>("row")?.saturating_sub(1);
+                let before = self.windows.len();
+                self.open_in_window(path.clone(), split);
+                if self.named_slot(&path) == Some(self.active_slot)
+                    && (split.is_none() || self.windows.len() > before)
+                {
+                    self.doc.row = row.min(self.doc.lines.len() - 1);
+                    self.doc.col = 0;
+                }
+            }
+            "file_update" => self.update_file(action)?,
             "open" => self.open(action.get("path")?),
             "switch" => {
                 let id: u64 = action.get("id")?;
@@ -685,6 +811,27 @@ impl Editor {
             }
             "left" => self.doc.left(),
             "right" => self.doc.right(),
+            "up" | "down"
+                if self.mode == Mode::Normal
+                    && (count > 1
+                        || self.signs.hidden(
+                            self.buffer_ids[self.active_slot],
+                            if name == "up" {
+                                self.doc.row.saturating_sub(1)
+                            } else {
+                                self.doc.row + 1
+                            },
+                        )) =>
+            {
+                self.doc.row = self.signs.step(
+                    self.buffer_ids[self.active_slot],
+                    self.doc.row,
+                    count,
+                    name == "down",
+                    self.doc.lines.len(),
+                );
+                self.doc.col = self.doc.col.min(self.doc.line().len());
+            }
             "down" if count == 1 => self.doc.down(),
             "up" if count == 1 => self.doc.up(),
             "down" => {

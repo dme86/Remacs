@@ -198,3 +198,10 @@ vimacs.commands.run("popup", "finder-rows 12")
 Press **Leader c n** for the next change or **Leader c p** for the previous
 one. The sequence wraps at either end of the file. Leader defaults to Space.
 The aliases `]c` and `[c` also work. See [GitSigns](terminal.md#changes-beside-the-line-numbers).
+
+## Org notes
+
+[Org and agenda](org.md) use **Leader o a** for the agenda and **Leader o c**
+for capture. In .org files, **Tab** folds, **Shift+Tab** toggles the outline,
+**Enter** checks an item and **Leader o t** cycles status. Use **Ctrl+W w**
+to switch windows. **Leader o s** schedules and **Leader o d** sets a deadline.
