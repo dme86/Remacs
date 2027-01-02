@@ -15,7 +15,6 @@ local tree = vimacs.state.tree or {
   results = {},
   total_matches = 0,
   search_selected = 1,
-  search_top = 1,
 }
 
 vimacs.state.tree = tree
@@ -204,7 +203,6 @@ local function update_results()
     tree.results[i] = results[i].node
   end
   tree.search_selected = 1
-  tree.search_top = 1
 end
 
 local function start_search()
@@ -213,7 +211,6 @@ local function start_search()
   tree.files = nil
   tree.results = {}
   tree.search_selected = 1
-  tree.search_top = 1
   scan_files()
   update_results()
 end
@@ -225,7 +222,6 @@ local function cancel_search()
   tree.total_matches = 0
   tree.files = nil
   tree.search_selected = 1
-  tree.search_top = 1
 end
 
 function tree.setup(root)
@@ -363,32 +359,27 @@ end
 function tree.render(height)
   height = math.max(0, height)
   local searching = tree.searching
-  local nodes = searching and tree.results or tree.nodes
-  local selected = searching and tree.search_selected or tree.selected
-  local top = searching and tree.search_top or tree.top
+  -- Search results belong only to the overlay. Keep the sidebar anchored.
+  local nodes,selected,top = tree.nodes,tree.selected,tree.top
   if selected < top then top = selected end
   if selected >= top + height and height > 0 then
     top = selected - height + 1
   end
-  if searching then tree.search_top = top else tree.top = top end
+  tree.top = top
 
   local rows, styles = {}, {}
   for row = 1, height do
     local node = nodes[top + row - 1]
     if node then
-      if searching then
-        rows[row] = "  " .. node.name
-      else
-        local opts = tree.options
-        local guide = opts.guides and node.guide or string.rep("  ", node.depth)
-        local ext = node.name:lower():match("%.([^.]+)$")
-        local kind = node.dir and (tree.expanded[node.path] and opened or folder) or kinds[ext] or generic
-        local icon = opts.icons == "none" and "" or kind[opts.icons == "nerd" and 2 or 1] .. " "
-        local label = node.name:gsub("%c", "?") .. (node.dir and "/" or "")
-        local tint = node.dir and "#e6b673" or (node.name:lower():match("^readme") and "#e7a65a" or nil)
-        rows[row] = guide .. icon .. label
-        styles[row] = {guide, icon, kind[3], tint}
-      end
+      local opts = tree.options
+      local guide = opts.guides and node.guide or string.rep("  ", node.depth)
+      local ext = node.name:lower():match("%.([^.]+)$")
+      local kind = node.dir and (tree.expanded[node.path] and opened or folder) or kinds[ext] or generic
+      local icon = opts.icons == "none" and "" or kind[opts.icons == "nerd" and 2 or 1] .. " "
+      local label = node.name:gsub("%c", "?") .. (node.dir and "/" or "")
+      local tint = node.dir and "#e6b673" or (node.name:lower():match("^readme") and "#e7a65a" or nil)
+      rows[row] = guide .. icon .. label
+      styles[row] = {guide, icon, kind[3], tint}
     else
       rows[row] = ""
     end
@@ -398,12 +389,7 @@ function tree.render(height)
   if not nodes[selected] or selected_row < 1 or selected_row > height then
     selected_row = 0
   end
-  local title
-  if searching then
-    title = " FIND / " .. tree.query .. " [" .. #tree.results .. "]"
-  else
-    title = " FILES  " .. name_of(tree.root):gsub("%c", "?")
-  end
+  local title = " FILES  " .. name_of(tree.root):gsub("%c", "?")
   local search_matches = {}
   if searching then
     for i, entry in ipairs(tree.results) do

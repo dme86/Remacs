@@ -33,6 +33,8 @@ Tree and file finder
 SPC f f opens the fuzzy finder. Type part of a path and press Enter.
 Ctrl+V opens a vertical split. Ctrl+S opens a horizontal split.
 Ctrl+N toggles the file tree. Use v or s there to split, / to search.
+Right focuses the preview, Left returns to files. Ctrl+F searches text.
+Use arrows for matches or PgUp/PgDn to scroll. Enter opens at that line.
 :e path opens or creates a file by path.
 
 Terminal

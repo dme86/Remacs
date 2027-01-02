@@ -87,6 +87,7 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Maximize split / restore layout | **`Ctrl+W z`**, **`SPC w z`** or **`:zoom`** |
 | Close window / keep only this window | **`SPC w c` / `SPC w o`**, **`Ctrl+W c` / `Ctrl+W o`**, or **`Ctrl+X 0` / `Ctrl+X 1`** |
 | Grow / shrink window; equal widths | **`SPC w >` / `SPC w <`**; **`SPC w =`** (also **`Ctrl+W`** variants) |
+| File preview | **→** focus, **←** return, **Ctrl+F** search content, **↑ / ↓** move, **Enter** open at line |
 | Fuzzy file search | **`SPC f /`** or **`:find`** |
 | Open in a vertical / horizontal split | **v / s** in the tree or **Ctrl+V / Ctrl+S** in the file finder |
 | Toggle project file tree | **`SPC o p`**, **`SPC f t`** or **`Ctrl+N`** |

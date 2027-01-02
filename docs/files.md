@@ -191,11 +191,28 @@ or `:e path` for direct path entry, including new files.
 
 Use **SPC f /** or **`:find`** to open the sidebar and search.
 On wide terminals the results appear on the left, above the search field.
-Use the arrows to preview the selected file on the right. Vimacs reads at
-most 64 KiB from disk and highlights the first visible lines. The preview
-does not load a buffer or show unsaved edits. Narrow views switch to the
-compact list. See [popup preferences](keys.md#popup-preferences) to hide
-the preview or move the finder.
+Use **↑ / ↓** to choose a file. The sidebar keeps its selection, scroll
+position and expanded folders. Results appear only in the popup.
+
+#### Navigate the file preview
+
+Press **→** to focus the numbered preview. Use **↑ / ↓** or **k / j** for
+one line, **Page Up / Page Down** for a page and **Home / End** for the
+first or last preview line. **←** returns to the filename query.
+
+Press **Ctrl+F** from the file list or **/** inside the preview to search
+the selected file. Type or paste a literal, case-insensitive query.
+**↑ / ↓** cycle through matching lines. **Esc** stops typing, then **n / N**
+move between matches. **Ctrl+U** clears the text query. The filename query
+stays separate, so you can still type paths like src/main.rs.
+
+**Enter**, **Ctrl+V** and **Ctrl+S** open at the highlighted line, including
+after returning to the list. Selecting a different file resets the preview.
+Open files show unsaved edits. Previewing a closed file does not create a
+buffer. The preview and its search cover the first 2 MiB or 100,000 lines,
+whichever comes first. A partial preview is marked in the title.
+Narrow windows and the command `:popup preview off` use a compact file list.
+See [popup preferences](keys.md#popup-preferences) for placement.
 
 Alternatively, focus the file tree, then press **`/`** (or **`f`**) to open a **centered file
 finder overlay** over the editor. Matches are visible immediately, even

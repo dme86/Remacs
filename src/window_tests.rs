@@ -993,3 +993,136 @@ fn zoom_preserves_nested_layout_and_cycles_views() {
     assert!(!e.window_zoomed);
     assert_eq!(e.current_layout().len(), 2);
 }
+
+#[test]
+fn preview_scroll_search_and_open_exact_row_in_each_layout() {
+    use KeyCode::*;
+    for split in [None, Some('v'), Some('s')] {
+        let project = Project::new();
+        let data = (1..=90)
+            .map(|i| {
+                if i == 45 || i == 72 {
+                    format!("München {i}")
+                } else {
+                    format!("entry {i}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let target = project.file("notes.txt", &data);
+        let mut e = editor("original");
+        let mut tree = TreePlugin::new(e.lua.clone(), &project.0).unwrap();
+        tree.toggle().unwrap();
+        e.tree = Some(tree);
+        let key = |e: &mut Editor, c| e.key(KeyEvent::new(c, KeyModifiers::NONE), 28);
+        let draw = |e: &mut Editor| {
+            let mut out = Vec::new();
+            e.draw_at(&mut out, 160, 30).unwrap();
+            let mut vt = vt100::Parser::new(
+                std::num::NonZeroU16::new(30).unwrap(),
+                std::num::NonZeroU16::new(160).unwrap(),
+                0,
+            );
+            vt.process(&out);
+            vt.screen().contents()
+        };
+        key(&mut e, Char('/'));
+        assert!(draw(&mut e).contains("File Preview"));
+        key(&mut e, Right);
+        key(&mut e, PageDown);
+        draw(&mut e);
+        assert!(e.screen.finder.preview.as_ref().unwrap().row > 5);
+        key(&mut e, Char('/'));
+        e.pasted("mÜnchen");
+        let frame = draw(&mut e);
+        assert!(
+            frame.contains("1/2") && frame.contains("45  München 45"),
+            "{frame}"
+        );
+        key(&mut e, Down);
+        assert!(draw(&mut e).contains("72  München 72"));
+        assert_eq!(e.slots.len(), 1);
+        assert_eq!(e.doc.lsp_text(), "original");
+        if let Some(c) = split {
+            e.key(KeyEvent::new(Char(c), KeyModifiers::CONTROL), 28);
+        } else {
+            key(&mut e, Enter);
+        }
+        assert_eq!(e.windows.len(), if split.is_some() { 2 } else { 1 });
+        assert_eq!(e.doc.path.as_ref(), Some(&target));
+        assert_eq!(e.doc.row, 71);
+        assert!(!e.tree.as_ref().unwrap().focused);
+    }
+}
+
+#[test]
+fn finder_preview_reads_unsaved_lines_and_keeps_filename_query() {
+    use KeyCode::*;
+    let project = Project::new();
+    let path = project.file("notes.txt", "before\nafter");
+    let mut e = editor("before\nafter");
+    e.doc.path = Some(path.clone());
+    e.doc.insert_text("added\nunsaved\n");
+    let mut tree = TreePlugin::new(e.lua.clone(), &project.0).unwrap();
+    tree.toggle().unwrap();
+    e.tree = Some(tree);
+    let key = |e: &mut Editor, c| e.key(KeyEvent::new(c, KeyModifiers::NONE), 28);
+    for c in "/not".chars() {
+        key(&mut e, Char(c));
+    }
+    e.draw_at(&mut Vec::new(), 160, 30).unwrap();
+    e.key(KeyEvent::new(Char('f'), KeyModifiers::CONTROL), 28);
+    e.pasted("unsaved");
+    assert_eq!(e.screen.finder.preview.as_ref().unwrap().row, 1);
+    key(&mut e, Left);
+    assert_eq!(
+        e.tree
+            .as_ref()
+            .unwrap()
+            .view(10)
+            .unwrap()
+            .finder
+            .unwrap()
+            .query,
+        "not"
+    );
+    key(&mut e, Enter);
+    assert_eq!(e.doc.row, 1);
+    assert!(e.doc.dirty);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "before\nafter");
+}
+
+#[test]
+fn compact_and_disabled_finders_release_preview_focus() {
+    use KeyCode::*;
+    let project = Project::new();
+    project.file("demo.txt", "one\ntwo\nthree");
+    for (width, enabled) in [(60, true), (160, false)] {
+        let mut e = editor("original");
+        let mut tree = TreePlugin::new(e.lua.clone(), &project.0).unwrap();
+        tree.toggle().unwrap();
+        e.tree = Some(tree);
+        let key = |e: &mut Editor, c| e.key(KeyEvent::new(c, KeyModifiers::NONE), 28);
+        key(&mut e, Char('/'));
+        e.draw_at(&mut Vec::new(), 160, 30).unwrap();
+        key(&mut e, Right);
+        key(&mut e, End);
+        e.popups.preview = enabled;
+        e.draw_at(&mut Vec::new(), width, 30).unwrap();
+        assert!(e.screen.finder.preview.is_none());
+        key(&mut e, Char('d'));
+        assert_eq!(
+            e.tree
+                .as_ref()
+                .unwrap()
+                .view(10)
+                .unwrap()
+                .finder
+                .unwrap()
+                .query,
+            "d"
+        );
+        key(&mut e, Enter);
+        assert_eq!(e.doc.row, 0);
+    }
+}

@@ -158,7 +158,7 @@ fn trailing_query(query: &str, cells: usize) -> String {
     chars.iter().rev().collect()
 }
 
-fn file_split(rect: Rect) -> Option<usize> {
+pub(super) fn file_split(rect: Rect) -> Option<usize> {
     (rect.width >= 72 && rect.height >= 10).then_some(rect.width * 52 / 100)
 }
 pub fn file_cursor(rect: Rect, finder: &FinderView) -> (u16, u16) {
@@ -201,7 +201,7 @@ enum Style {
 
 #[derive(Default)]
 pub struct Cache {
-    preview: Option<(String, Vec<String>)>,
+    pub(super) preview: Option<crate::file_preview::Preview>,
     rect: Option<Rect>,
     painted: Vec<Option<(String, Style)>>,
 }
@@ -243,6 +243,21 @@ impl Cache {
         }
     }
 
+    pub fn preview_cursor(&self, rect: Rect) -> Option<(u16, u16)> {
+        let p = self.preview.as_ref().filter(|p| p.focused)?;
+        let left = file_split(rect)?;
+        let x = rect.x + left as u16;
+        if p.searching {
+            let width = rect.width - left - 10 - p.status().len();
+            Some((
+                x + 5 + trailing_query(&p.query, width).width() as u16,
+                rect.y,
+            ))
+        } else {
+            Some((x + 1, rect.y + 1 + p.row.saturating_sub(p.top) as u16))
+        }
+    }
+
     pub fn paint_files(
         &mut self,
         output: &mut impl Write,
@@ -250,21 +265,23 @@ impl Cache {
         finder: &FinderView,
         root: &std::path::Path,
         preview: bool,
+        buffer: Option<&crate::document::Document>,
     ) -> io::Result<()> {
         let Some(left) = file_split(rect).filter(|_| preview) else {
+            self.preview = None;
             return self.paint(output, rect, finder, PickerKind::Files);
         };
         let key = finder
             .selected
             .checked_sub(1)
             .and_then(|i| finder.matches.get(i));
-        if self.preview.as_ref().map(|(name, _)| name) != key {
+        if self.preview.as_ref().map(|p| &p.path) != key.map(|name| root.join(name)).as_ref() {
             self.preview = key.map(|name| {
-                (
-                    name.clone(),
-                    crate::file_preview::lines(root, name, rect.width - left - 4, rect.height - 2),
-                )
+                crate::file_preview::Preview::load(root, name, buffer, rect.height - 2)
             });
+        }
+        if let Some(p) = &mut self.preview {
+            p.refresh(rect.width - left - 4);
         }
         self.paint_columns(output, rect, finder, left, None)
     }
@@ -297,6 +314,7 @@ impl Cache {
         help: Option<&[String]>,
     ) -> io::Result<()> {
         let right = rect.width - left;
+        let preview = self.preview.as_ref().filter(|_| help.is_none());
         self.painted.resize_with(rect.height, || None);
         let capacity = rect.height - 5;
         let start = finder
@@ -305,8 +323,11 @@ impl Cache {
             .min(finder.matches.len().saturating_sub(capacity));
         let count = (finder.matches.len() - start).min(capacity);
         let top = 1 + capacity - count;
-        let border =
-            |title: &str, w: usize| format!("╭─ {title} {}╮", "─".repeat(w - title.width() - 5));
+        let border = |title: &str, w: usize| {
+            let title = pad(title, w - 5);
+            let title = title.trim_end();
+            format!("╭─ {title} {}╮", "─".repeat(w - title.width() - 5))
+        };
         let bottom = |w: usize| format!("╰{}╯", "─".repeat(w - 2));
         for (row, painted) in self.painted.iter_mut().enumerate() {
             let (mut line, style) = if row == 0 {
@@ -408,7 +429,22 @@ impl Cache {
                 SetBackgroundColor(BG),
                 SetForegroundColor(BORDER_FG)
             )?;
-            if row == 0 {
+            if row == 0 && preview.is_some_and(|p| p.moved || p.truncated) {
+                let p = preview.unwrap();
+                let mut title = if p.searching {
+                    let status = p.status();
+                    format!(
+                        "/ {} {status}",
+                        trailing_query(&p.query, right - 10 - status.len())
+                    )
+                } else {
+                    format!("File Preview · L{}", p.row + 1)
+                };
+                if p.truncated {
+                    title.push_str(" · partial");
+                }
+                line = border(title.trim_end(), right);
+            } else if row == 0 {
                 line = border(
                     if help.is_some() {
                         "Enter to read"
@@ -425,9 +461,17 @@ impl Cache {
             queue!(rendered, Print(line))?;
             if row > 0 && row < rect.height - 1 {
                 if let Some(text) = help
-                    .or_else(|| self.preview.as_ref().map(|(_, lines)| lines.as_slice()))
+                    .or_else(|| preview.map(|p| p.rendered.as_slice()))
                     .and_then(|lines| lines.get(row - 1))
                 {
+                    if preview.is_some_and(|p| p.moved && p.top + row - 1 == p.row) {
+                        queue!(
+                            rendered,
+                            MoveTo(rect.x + left as u16 + 1, rect.y + row as u16),
+                            SetBackgroundColor(HIGHLIGHT_BG),
+                            Print(" ".repeat(right - 2))
+                        )?;
+                    }
                     queue!(
                         rendered,
                         MoveTo(rect.x + left as u16 + 2, rect.y + row as u16),

@@ -40,8 +40,6 @@ pub struct TreeView {
     pub lines: Vec<String>,
     /// 1-based index in the *visible* rows, or 0 when nothing is selected.
     pub selected: usize,
-    /// Column of the search input in the sidebar header, when searching.
-    pub search_cursor: Option<usize>,
     pub finder: Option<FinderView>,
 }
 
@@ -144,13 +142,6 @@ impl TreePlugin {
             .collect::<mlua::Result<Vec<_>>>()?;
         let root: String = result.get("root_name")?;
         let searching: bool = result.get("searching")?;
-        let search_cursor = if searching {
-            let query: String = result.get("query")?;
-            // " FIND / " is eight terminal cells; leave the final column for the divider.
-            Some(8 + unicode_width::UnicodeWidthStr::width(query.as_str()))
-        } else {
-            None
-        };
         let finder = if searching {
             let matches: Table = result.get("matches")?;
             Some(FinderView {
@@ -189,7 +180,6 @@ impl TreePlugin {
                 .unwrap_or_else(|_| format!(" FILES  {root}")),
             lines,
             selected: result.get("selected")?,
-            search_cursor,
             finder,
         })
     }
@@ -254,8 +244,8 @@ mod tests {
 
         let mut tree = TreePlugin::new(LuaRuntime::new(&temp).unwrap(), &temp).unwrap();
         tree.toggle().unwrap();
+        let sidebar = tree.view(10).unwrap();
         tree.on_key("/").unwrap();
-        assert!(tree.view(10).unwrap().title.contains("FIND /"));
         let initial = tree.view(10).unwrap();
         let finder = initial.finder.as_ref().unwrap();
         assert!(
@@ -270,15 +260,21 @@ mod tests {
             tree.on_key(&c.to_string()).unwrap();
         }
         let view = tree.view(10).unwrap();
-        assert!(view.title.contains("renger"));
-        assert_eq!(view.search_cursor, Some(8 + "renger".len()));
-        assert!(view.lines.iter().any(|s| s.contains("render_engine.rs")));
-        assert!(!view.lines.iter().any(|s| s.contains("generated.rs")));
+        assert_eq!(view.title, sidebar.title);
+        assert_eq!(view.lines, sidebar.lines);
+        assert_eq!(view.selected, sidebar.selected);
+        let finder = view.finder.unwrap();
+        assert_eq!(finder.query, "renger");
+        assert!(finder
+            .matches
+            .iter()
+            .any(|s| s.contains("render_engine.rs")));
+        assert!(!finder.matches.iter().any(|s| s.contains("generated.rs")));
         match tree.on_key("enter").unwrap() {
             TreeAction::Open(path) => assert!(path.ends_with("render_engine.rs")),
             _ => panic!("enter must open the best match"),
         }
-        assert!(tree.view(10).unwrap().search_cursor.is_none());
+        assert!(tree.view(10).unwrap().finder.is_none());
 
         tree.on_key("/").unwrap();
         for c in "secret".chars() {
@@ -287,7 +283,9 @@ mod tests {
         assert!(tree
             .view(10)
             .unwrap()
-            .lines
+            .finder
+            .unwrap()
+            .matches
             .iter()
             .all(|s| !s.contains(".secret.md")));
         tree.on_key("esc").unwrap();
@@ -299,12 +297,14 @@ mod tests {
         assert!(tree
             .view(10)
             .unwrap()
-            .lines
+            .finder
+            .unwrap()
+            .matches
             .iter()
             .any(|s| s.contains(".secret.md")));
         // Escape cancels finder but keeps the tree focused.
         tree.on_key("esc").unwrap();
-        assert!(tree.view(10).unwrap().search_cursor.is_none());
+        assert!(tree.view(10).unwrap().finder.is_none());
         let _ = fs::remove_dir_all(temp);
     }
 
@@ -326,15 +326,15 @@ mod tests {
         for c in "ca".chars() {
             tree.on_key(&c.to_string()).unwrap();
         }
-        assert_eq!(tree.view(10).unwrap().selected, 1);
+        assert_eq!(tree.view(10).unwrap().finder.unwrap().selected, 1);
         tree.on_key("down").unwrap();
-        assert_eq!(tree.view(10).unwrap().selected, 2);
+        assert_eq!(tree.view(10).unwrap().finder.unwrap().selected, 2);
         tree.on_key("up").unwrap();
-        assert_eq!(tree.view(10).unwrap().selected, 1);
+        assert_eq!(tree.view(10).unwrap().finder.unwrap().selected, 1);
         tree.on_key("é").unwrap();
-        assert!(tree.view(10).unwrap().title.contains("caé"));
+        assert_eq!(tree.view(10).unwrap().finder.unwrap().query, "caé");
         tree.on_key("backspace").unwrap();
-        assert!(tree.view(10).unwrap().title.contains("FIND / ca "));
+        assert_eq!(tree.view(10).unwrap().finder.unwrap().query, "ca");
         tree.on_key("ctrl-u").unwrap();
         let cleared = tree.view(10).unwrap();
         assert!(cleared
@@ -342,7 +342,12 @@ mod tests {
             .as_ref()
             .is_some_and(|finder| finder.query.is_empty()));
         assert!(
-            cleared.lines.iter().any(|line| line.contains("camel.txt")),
+            cleared
+                .finder
+                .unwrap()
+                .matches
+                .iter()
+                .any(|line| line.contains("camel.txt")),
             "clearing the query should restore initial suggestions"
         );
         let _ = fs::remove_dir_all(temp);

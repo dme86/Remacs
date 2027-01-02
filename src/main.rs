@@ -1832,6 +1832,7 @@ impl Editor {
     }
 
     fn toggle_tree(&mut self) {
+        self.screen.finder.preview = None;
         if self.tree.is_none() {
             let root = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             match self.with_lua(10, |_| TreePlugin::new(self.lua.clone(), &root)) {
@@ -1855,6 +1856,15 @@ impl Editor {
     }
 
     fn tree_key(&mut self, key: KeyEvent) {
+        if self
+            .screen
+            .finder
+            .preview
+            .as_mut()
+            .is_some_and(|p| p.key(key))
+        {
+            return;
+        }
         let name = match key.code {
             KeyCode::Char(c)
                 if !key
@@ -1890,6 +1900,9 @@ impl Editor {
             }
             None => return,
         };
+        if key.code == KeyCode::Esc {
+            self.screen.finder.preview = None;
+        }
         if let Some(tree) = self.tree.as_mut().filter(|tree| !tree.visible) {
             if key.code == KeyCode::Esc
                 || matches!(action, TreeAction::Open(_) | TreeAction::Split(..))
@@ -1910,20 +1923,31 @@ impl Editor {
                 }
             }
             TreeAction::Split(path, axis, before) => {
-                self.open_in_window(path, Some((axis, before)))
+                self.open_tree_result(path, Some((axis, before)))
             }
-            TreeAction::Open(path) => {
-                self.open_in_window(path.clone(), None);
-                if self
-                    .doc
-                    .path
-                    .as_ref()
-                    .is_some_and(|current| path_identity(current) == path_identity(&path))
-                {
-                    if let Some(tree) = &mut self.tree {
-                        tree.leave();
-                    }
-                }
+            TreeAction::Open(path) => self.open_tree_result(path, None),
+        }
+    }
+
+    fn open_tree_result(&mut self, path: PathBuf, split: Option<(windows::Axis, bool)>) {
+        let target = self
+            .screen
+            .finder
+            .preview
+            .take()
+            .filter(|p| p.moved && p.path == path)
+            .map(|p| p.row);
+        let before = self.windows.len();
+        self.open_in_window(path.clone(), split);
+        if (split.is_none() || self.windows.len() > before)
+            && self.named_slot(&path) == Some(self.active_slot)
+        {
+            if let Some(row) = target {
+                self.doc.row = row.min(self.doc.lines.len() - 1);
+                self.doc.col = 0;
+            }
+            if let Some(tree) = &mut self.tree {
+                tree.leave();
             }
         }
     }
@@ -2097,6 +2121,15 @@ impl Editor {
                 .take_while(|ch| *ch != '\r' && *ch != '\n')
                 .filter(|ch| !ch.is_control())
                 .collect();
+            if self
+                .screen
+                .finder
+                .preview
+                .as_mut()
+                .is_some_and(|p| p.paste(&query))
+            {
+                return;
+            }
             if let Err(error) = self.with_lua(10, |_| tree.paste_query(&query)) {
                 self.message = format!("Tree paste: {error}");
             }
@@ -3340,11 +3373,9 @@ impl Editor {
         self.screen.help = help_cache;
 
         let mut selected_tree_row = 0;
-        let mut search_cursor: Option<usize> = None;
         if sidebar_width > 0 {
             if let Some(view) = tree_view.as_ref() {
                 selected_tree_row = view.selected;
-                search_cursor = view.search_cursor;
                 let focused = self.tree.as_ref().is_some_and(|tree| tree.focused);
                 self.screen.sidebar_lines.resize_with(height, || None);
                 for y in 0..height {
@@ -3800,7 +3831,12 @@ impl Editor {
                 }
                 None if self.tree.as_ref().is_some_and(|tree| tree.focused) =>
                     if tree_view.as_ref().is_some_and(|v| v.finder.is_some()) {
-                        "FILES  ↑↓ Choose  Enter Open  Ctrl+V Vertical  Ctrl+S Horizontal  Esc Cancel".into()
+                        match self.screen.finder.preview.as_ref(){
+                            Some(p) if p.searching=>"PREVIEW  ↑↓ Matches  Enter Open  Ctrl+V/S Split  Esc Stop search".into(),
+                            Some(p) if p.focused=>"PREVIEW  ↑↓ Move  / Search  n/N Match  ← Files  Enter Open  Ctrl+V/S Split".into(),
+                            _ if self.popups.preview && manual_rect.and_then(finder_ui::file_split).is_some()=>"FILES  ↑↓ Choose  → Preview  Ctrl+F Search  Enter Open  Ctrl+V/S Split  Esc Cancel".into(),
+                            _=>"FILES  ↑↓ Choose  Enter Open  Ctrl+V Vertical  Ctrl+S Horizontal  Esc Cancel".into(),
+                        }
                     } else {
                         format!("TREE  / or f Find  j/k Move  Enter Open  {}  . Hidden  r Refresh  Tab/Esc Editor  q Close",tree_view.as_ref().map_or("",|v| v.hint.as_str()))
                     },
@@ -3902,12 +3938,37 @@ impl Editor {
                     },
                 )?;
             } else if let Some(finder) = tree_view.as_ref().and_then(|view| view.finder.as_ref()) {
+                let root = &self.tree.as_ref().unwrap().root;
+                let slot = finder
+                    .selected
+                    .checked_sub(1)
+                    .and_then(|i| finder.matches.get(i))
+                    .map(|name| root.join(name))
+                    .filter(|path| {
+                        self.popups.preview
+                            && finder_ui::file_split(rect).is_some()
+                            && self
+                                .screen
+                                .finder
+                                .preview
+                                .as_ref()
+                                .is_none_or(|p| p.path != *path)
+                    })
+                    .and_then(|path| self.named_slot(&path));
+                let buffer = slot.map(|i| {
+                    if i == self.active_slot {
+                        &self.doc
+                    } else {
+                        &self.slots[i].as_ref().unwrap().doc
+                    }
+                });
                 self.screen.finder.paint_files(
                     output,
                     rect,
                     finder,
-                    &self.tree.as_ref().unwrap().root,
+                    root,
                     self.popups.preview,
+                    buffer,
                 )?;
             }
         }
@@ -3972,19 +4033,19 @@ impl Editor {
                         })
                         .map_or_else(
                             || finder_cursor(rect, query),
-                            |f| finder_ui::file_cursor(rect, f),
+                            |f| {
+                                self.screen
+                                    .finder
+                                    .preview_cursor(rect)
+                                    .unwrap_or_else(|| finder_ui::file_cursor(rect, f))
+                            },
                         )
                 };
                 (x as usize, y)
             }
-            None if sidebar_width > 0 && self.tree.as_ref().is_some_and(|tree| tree.focused) => (
-                search_cursor.map_or(2, |x| x.min(sidebar_width.saturating_sub(2))),
-                if search_cursor.is_some() {
-                    0
-                } else {
-                    selected_tree_row as u16
-                },
-            ),
+            None if sidebar_width > 0 && self.tree.as_ref().is_some_and(|tree| tree.focused) => {
+                (2, selected_tree_row as u16)
+            }
             None => (screen_cursor.0, screen_cursor.1 as u16),
         };
         if cols > 0 && rows > 0 {
@@ -5749,7 +5810,7 @@ mod tests {
             .unwrap()
             .view(10)
             .unwrap()
-            .search_cursor
+            .finder
             .is_some());
 
         // Ctrl+N remains the global toggle even while searching.
@@ -5771,7 +5832,7 @@ mod tests {
             .unwrap()
             .view(10)
             .unwrap()
-            .search_cursor
+            .finder
             .is_none());
         assert_eq!(editor.doc.line().iter().collect::<String>(), "editor text");
     }
