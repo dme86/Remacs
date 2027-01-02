@@ -181,8 +181,14 @@ struct Decoration {
 }
 
 #[derive(Default)]
+struct Notes {
+    rows: HashMap<usize, Decoration>,
+    folds: std::collections::BTreeMap<usize, (usize, Sign)>,
+}
+
+#[derive(Default)]
 pub(super) struct State {
-    notes: std::collections::BTreeMap<(String, u64), HashMap<usize, Decoration>>,
+    notes: std::collections::BTreeMap<(String, u64), Notes>,
     subscribers: HashMap<String, bool>,
     comparisons: [Comparison; 2],
     layers: std::collections::BTreeMap<(String, u64), HashMap<usize, Sign>>,
@@ -199,16 +205,65 @@ impl State {
         self.notes
             .iter()
             .filter(move |((_, b), _)| *b == id)
-            .filter_map(move |(_, m)| m.get(&row))
+            .filter_map(move |(_, m)| m.rows.get(&row))
+    }
+    pub fn fold_width(&self, id: u64, width: usize, base: usize) -> usize {
+        usize::from(
+            base > 0
+                && base + 1 < width
+                && self
+                    .notes
+                    .iter()
+                    .any(|((_, b), n)| *b == id && !n.folds.is_empty()),
+        )
+    }
+    pub fn paint_fold(&self, out: &mut impl Write, id: u64, row: usize) -> io::Result<()> {
+        let marker = self
+            .notes
+            .iter()
+            .filter(|((_, b), _)| *b == id)
+            .find_map(|(_, n)| n.folds.get(&row));
+        let (glyph, color) = marker.map_or((' ', GUTTER_FG), |(_, m)| (m.glyph, m.color));
+        queue!(
+            out,
+            SetBackgroundColor(GUTTER_BG),
+            SetForegroundColor(color),
+            Print(glyph),
+            ResetColor
+        )
+    }
+    // Skip an entire closed range at once, even in a very large function.
+    fn covered(&self, id: u64, row: usize) -> Option<(usize, usize)> {
+        self.notes
+            .iter()
+            .filter(|((_, b), _)| *b == id)
+            .find_map(|(_, n)| {
+                if let Some((&start, &(end, _))) = n.folds.range(..row).next_back() {
+                    if row <= end {
+                        return Some((start + 1, end));
+                    }
+                }
+                n.rows.get(&row).filter(|d| d.hidden).map(|_| (row, row))
+            })
     }
     pub fn hidden(&self, id: u64, row: usize) -> bool {
-        self.decorations(id, row).any(|d| d.hidden)
+        self.covered(id, row).is_some()
     }
     pub fn viewport(&self, id: u64, top: usize, cursor: usize, height: usize) -> Vec<usize> {
-        (top..)
-            .filter(|&r| r == cursor || !self.hidden(id, r))
-            .take(height)
-            .collect()
+        let mut rows = Vec::with_capacity(height);
+        let mut row = top;
+        while rows.len() < height {
+            if let Some((_, end)) = self.covered(id, row) {
+                if (row..=end).contains(&cursor) {
+                    rows.push(cursor);
+                }
+                row = end + 1;
+            } else {
+                rows.push(row);
+                row += 1;
+            }
+        }
+        rows
     }
     pub fn step(&self, id: u64, from: usize, count: usize, down: bool, len: usize) -> usize {
         if self.notes.is_empty() {
@@ -229,7 +284,15 @@ impl State {
             } else {
                 break;
             }
-            if !self.hidden(id, row) {
+            if let Some((first, last)) = self.covered(id, row) {
+                row = if down {
+                    last
+                } else if first == 0 {
+                    break;
+                } else {
+                    first
+                };
+            } else {
                 dest = row;
                 remaining -= 1;
             }
@@ -263,7 +326,12 @@ impl State {
         let mut out = String::new();
         for ((_, buffer), lines) in &self.notes {
             if *buffer == id {
-                if let Some(text) = lines.get(&row).map(|d| &d.text).filter(|s| !s.is_empty()) {
+                if let Some(text) = lines
+                    .rows
+                    .get(&row)
+                    .map(|d| &d.text)
+                    .filter(|s| !s.is_empty())
+                {
                     out.push_str("  ");
                     out.push_str(text);
                 }
@@ -311,7 +379,7 @@ impl Editor {
         match action.get::<String>("kind")?.as_str() {
             "decorate" => {
                 let id = action.get::<u64>("id")?;
-                let mut notes = HashMap::new();
+                let mut notes = Notes::default();
                 for item in action.get::<Table>("rows")?.sequence_values::<Table>() {
                     let item = item?;
                     let row = item.get::<usize>("row")?.saturating_sub(1);
@@ -329,7 +397,19 @@ impl Editor {
                                 .ok_or_else(|| mlua::Error::external("expected #RRGGBB"))
                         })
                         .transpose()?;
-                    notes.insert(
+                    if let Some(last) = item.get::<Option<usize>>("fold_end")? {
+                        if last <= row + 1
+                            || self
+                                .buffer_document(id)
+                                .is_none_or(|doc| last > doc.lines.len())
+                        {
+                            return Err(mlua::Error::external("invalid fold range"));
+                        }
+                        notes
+                            .folds
+                            .insert(row, (last - 1, sign(item.get("marker")?)?));
+                    }
+                    notes.rows.insert(
                         row,
                         Decoration {
                             text,
@@ -338,6 +418,13 @@ impl Editor {
                             conceal: item.get::<Option<usize>>("conceal")?.unwrap_or_default(),
                         },
                     );
+                }
+                let mut previous = None;
+                for (&start, &(end, _)) in &notes.folds {
+                    if previous.is_some_and(|last| last >= start) {
+                        return Err(mlua::Error::external("overlapping folds"));
+                    }
+                    previous = Some(end);
                 }
                 self.signs.notes.insert((owner, id), notes);
             }

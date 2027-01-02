@@ -84,6 +84,9 @@ function vimacs.buffer.set_lines(id,lines) end
 function vimacs.buffer.set_cursor(id,row,col) end
 function vimacs.buffer.insert(id,text) end
 function vimacs.buffer.open(path) end
+---@param id? integer
+---@return {first:integer,last:integer}[] Inclusive one-based function ranges in source order
+function vimacs.buffer.functions(id) end
 ---@param path string
 ---@param row integer
 ---@param split? 'horizontal'|'vertical'
@@ -120,7 +123,7 @@ function vimacs.ui.validate_sign(style) end
 ---@return integer
 function vimacs.ui.input(opts,callback) end
 ---@param id integer|nil
----@param rows {row:integer,text:string,color?:string,hidden?:boolean,conceal?:integer}[]
+---@param rows {row:integer,text:string,color?:string,hidden?:boolean,conceal?:integer,fold_end?:integer,marker?:{glyph:string,color:string}}[]
 function vimacs.ui.decorate(id,rows) end
 function vimacs.ui.statusline(text) end
 function vimacs.ui.clear() end

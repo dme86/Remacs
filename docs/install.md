@@ -93,7 +93,7 @@ and the [release guide](releases.md) for versioning and GitHub Actions.
 
 ## Optional parsers
 
-Syntax colors work immediately. Function selection and structural context
+Syntax colors work immediately. Function folding, selection and structural context
 help use optional native Tree-sitter grammars. When upgrading from a build
 with embedded grammars, install the languages you use separately.
 

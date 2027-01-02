@@ -158,12 +158,13 @@ impl LuaRuntime {
             ("lsp", include_str!("../plugins/lsp.lua")),
             ("toggleterm", include_str!("../plugins/toggleterm.lua")),
             ("tree", include_str!("../plugins/tree.lua")),
+            ("folds", include_str!("../lua/folds.lua")),
             ("org", include_str!("../plugins/org.lua")),
             ("gitsigns", include_str!("../plugins/gitsigns.lua")),
             ("defaults", include_str!("../lua/defaults.lua")),
         ] {
             let mut paths = paths.clone();
-            if name == "defaults" {
+            if matches!(name, "defaults" | "folds") {
                 paths.pop();
                 paths.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lua"));
             }
@@ -1113,7 +1114,10 @@ mod tests {
         runtime.dispatch_key("normal", "space").unwrap();
         runtime.cancel_keys().unwrap();
         assert!(!runtime.key_pending());
-        assert!(!runtime.dispatch_key("normal", "z").unwrap());
+        // The cancelled leader must not fire. Standalone z begins a fold sequence.
+        assert!(runtime.dispatch_key("normal", "z").unwrap());
+        assert_eq!(runtime.pending_keys(), "z");
+        assert!(runtime.take_actions().unwrap().is_empty());
         runtime.dispatch_key("insert", "space").unwrap();
         runtime.dispatch_key("insert", "z").unwrap();
         assert_eq!(

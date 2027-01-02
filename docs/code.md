@@ -1,5 +1,25 @@
 # Navigate and understand code
 
+## Fold functions
+
+Install the [optional parser](install.md#optional-parsers) for your language.
+In Normal mode, place the cursor anywhere inside a multi-line function and
+press **za**. Its first line stays visible with a colored triangle beside
+the line number and a count of hidden lines. Git signs and diagnostics
+keep their own positions. Press **za** again to reopen it.
+
+- **zc** closes the innermost function. **zo** opens a closed function.
+- **zM** closes all functions. **zR** opens them all. Opening a parent
+  preserves closed children.
+- **j** and **k** skip hidden lines. A jump inside a fold reveals the target.
+- Function folds are shared by views of a buffer. Editing that buffer clears
+  them so outdated ranges cannot hide new text. The next fold command
+  parses the new revision. Folding itself leaves text and undo history intact.
+
+Customize the marker in init.lua with
+`vimacs.state.fold_marker = {glyph = "+", color = "#E5C07B"}`.
+Choose a single terminal cell. Try **:help folds** for command names.
+
 ## Follow a function call
 
 A language server is a separate program that understands a programming

@@ -27,6 +27,9 @@ mod manual;
 mod markdown;
 mod mason;
 mod mason_plugin;
+mod motions;
+#[cfg(test)]
+mod navigation_tests;
 mod number_style;
 #[cfg(test)]
 mod org_tests;
@@ -3116,7 +3119,11 @@ impl Editor {
         let pane_height = active_rect.height.saturating_sub(1);
         let status_y = pane_y + pane_height;
         let pane_width = active_rect.width;
-        let gutter_width = gutter_width(pane_width, self.doc.lines.len());
+        let base_gutter = gutter_width(pane_width, self.doc.lines.len());
+        let fold_width =
+            self.signs
+                .fold_width(self.buffer_ids[self.active_slot], pane_width, base_gutter);
+        let gutter_width = base_gutter + fold_width;
         let text_width = pane_width.saturating_sub(gutter_width);
         let window_layout: Vec<_> = layout
             .iter()
@@ -3448,7 +3455,7 @@ impl Editor {
             let line = self.doc.lines.get(index);
             let content = line.map(Vec::as_slice);
             let active = index == self.doc.row && line.is_some();
-            let mut number = gutter_number(index, self.doc.row, self.doc.lines.len(), gutter_width);
+            let mut number = gutter_number(index, self.doc.row, self.doc.lines.len(), base_gutter);
             let diagnostic_color = diagnostics::gutter(diagnostics, index, &mut number);
 
             let old = self.screen.lines[y].as_ref();
@@ -3482,6 +3489,9 @@ impl Editor {
             self.screen.help.invalidate_row(y);
             if gutter_width > 0 && (paint_text || gutter_changed) {
                 queue!(output, MoveTo(pane_x as u16, y as u16),)?;
+                if fold_width > 0 {
+                    self.signs.paint_fold(output, buffer_id, index)?;
+                }
                 self.number_style
                     .paint(output, &number, active, diagnostic_color)?;
                 self.signs

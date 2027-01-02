@@ -515,3 +515,24 @@ public API v1 additions. They share the normal callback and ownership rules.
   identity, revision and original text. Dirty buffers stay dirty. Clean or
   closed files are saved, creating missing parent folders for closed files.
   Each file update is independent. A later action failure cannot undo a disk write.
+
+## Function ranges and folds
+
+During an editor callback, `vimacs.buffer.functions(id)` parses the current
+text of a buffer (default current) and returns a list in source order.
+Each entry has one-based inclusive first and last rows. Nested functions
+are included. Use pcall when a parser may be missing. The parser input limit
+is 12 MiB.
+
+A decoration can hide rows after its header through an inclusive fold_end.
+Supply a marker with a one-cell glyph and RGB color. Keep ranges disjoint
+within each owner's layer. The editor removes the layer on plugin unload.
+
+```lua
+vimacs.ui.decorate(nil, {
+  {row=2, fold_end=6, text="… 4 lines", marker={glyph="▸", color="#61AFEF"}}
+})
+```
+
+The cursor_move event includes a hidden flag for jumps into concealed rows.
+See [the fold commands](../lua/folds.lua) for nested ranges and invalidation.

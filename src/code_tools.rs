@@ -216,6 +216,7 @@ impl Editor {
         }
         if inside {
             add("select_function", "Select enclosing function");
+            add("foldtoggle", "Fold or reopen enclosing function");
         }
         if caps.is_none() && self.doc.path.is_some() {
             add("mason", "Language servers · none connected for this file");

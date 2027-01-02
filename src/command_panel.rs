@@ -5,6 +5,11 @@ pub(super) fn hint(name: &str) -> String {
     let description = match name {
         "help" | "h" => "Search offline help · TOPIC",
         "context_help" => "Show actions for the cursor",
+        "foldtoggle" => "Toggle enclosing function · za",
+        "foldopen" => "Open function · zo",
+        "foldclose" => "Close function · zc",
+        "foldall" => "Fold all functions · zM",
+        "unfoldall" => "Open all functions · zR",
         "org" => "Org outline · :help org",
         "agenda" | "org agenda" => "Search open tasks · today, week or all",
         "agenda today" => "Overdue and today",

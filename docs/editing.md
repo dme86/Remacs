@@ -1,5 +1,17 @@
 # Edit, search and copy
 
+## Jump by word, sentence or paragraph
+
+In `foo.bar baz`, start on the first letter. **w** stops on the dot and
+the next **w** reaches `bar`. **W** from the start goes straight to `baz`.
+**b** and **B** go back. Lowercase motions distinguish letters, digits
+and underscores from runs of punctuation. Uppercase motions use whitespace.
+
+Use **e** or **E** to reach an end and **ge** or **gE** to reach a previous end.
+**(** and **)** find sentence starts using punctuation followed by whitespace
+or a line break. **{** and **}** move to paragraph breaks at empty lines.
+Counts work in Normal and Visual modes. Try **3w** or **v2E**.
+
 ## Move two lines together
 
 Put the cursor on the first of three lines. Press **V** (Shift+V), then **j**.

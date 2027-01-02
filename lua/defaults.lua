@@ -33,7 +33,10 @@ for _, name in ipairs({
   "select_function", "undo", "redo", "insert_mode", "append",
   "insert_home", "insert_end", "open_below", "open_above",
   "left", "right", "up", "down", "home", "end",
-  "word_forward", "word_backward", "first_line", "last_line",
+  "word_forward", "word_backward", "WORD_forward", "WORD_backward",
+  "word_end", "WORD_end", "word_previous_end", "WORD_previous_end",
+  "sentence_forward", "sentence_backward", "paragraph_forward", "paragraph_backward",
+  "first_line", "last_line",
   "delete_char", "delete_line", "yank_line", "clipboard", "version", "paste", "paste_before",
   "visual_mode", "visual_line_mode", "visual_swap_ends", "visual_change",
   "visual_move_down", "visual_move_up",
@@ -230,6 +233,11 @@ for _, mode in ipairs({ "normal", "visual" }) do
     ["k"] = "up", ["up"] = "up", ["l"] = "right", ["right"] = "right",
     ["0"] = "home", ["home"] = "home", ["$"] = "end", ["end"] = "end",
     ["w"] = "word_forward", ["b"] = "word_backward",
+    ["W"] = "WORD_forward", ["B"] = "WORD_backward",
+    ["e"] = "word_end", ["E"] = "WORD_end",
+    ["g e"] = "word_previous_end", ["g E"] = "WORD_previous_end",
+    [")"] = "sentence_forward", ["("] = "sentence_backward",
+    ["}"] = "paragraph_forward", ["{"] = "paragraph_backward",
     ["ctrl-d"] = "scroll_down_half", ["ctrl-u"] = "scroll_up_half",
     ["ctrl-f"] = "scroll_down_page", ["ctrl-b"] = "scroll_up_page",
     ["ctrl-v"] = "scroll_down_page", ["alt-v"] = "scroll_up_page",
@@ -252,6 +260,14 @@ for keys, name in pairs({
   left = "left", right = "right", up = "up", down = "down",
   home = "home", ["end"] = "end",
 }) do bind("insert", keys, name) end
+
+for key,name in pairs({a="foldtoggle",c="foldclose",o="foldopen",M="foldall",R="unfoldall"}) do
+  vimacs.commands.add(name,function()
+    vimacs.plugins.load("folds")
+    vimacs.commands.run("function-fold",name)
+  end)
+  bind("normal","z "..key,name)
+end
 
 -- Keep the Org parser off the startup path.
 local function org(args)

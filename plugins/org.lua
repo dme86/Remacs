@@ -76,12 +76,14 @@ local function refresh(id)
     if h.row>hidden then
       local text=""
       if config.progress and h.total>0 and not h.title:match("%[%d*/%d*%]") and not h.title:match("%[%d*%%%]") then text=(" [%d/%d]"):format(h.checked,h.total) end
-      if config.folding and folds[id][h.row]==lines[h.row] then
+      local fold_end
+      if config.folding and h.last>h.row and folds[id][h.row]==lines[h.row] then
         hidden=h.last
         text=text.." … "..(hidden-h.row)
-        for i=h.row+1,hidden do rows[#rows+1]={row=i,text="",hidden=true} end
+        fold_end=hidden
       end
-      rows[#rows+1]={row=h.row,text=text,color=config.colors[h.state] or
+      rows[#rows+1]={row=h.row,text=text,fold_end=fold_end,
+        marker=fold_end and {glyph="▸",color="#61AFEF"},color=config.colors[h.state] or
         ({"#61AFEF","#C678DD","#56B6C2"})[(h.level-1)%3+1],conceal=config.conceal and h.level or 0}
     end
   end

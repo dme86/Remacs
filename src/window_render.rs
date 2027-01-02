@@ -101,6 +101,7 @@ impl Editor {
                 let cursor_row = window.row.min(doc.lines.len().saturating_sub(1));
                 let cursor_col = window.col.min(doc.lines[cursor_row].len());
                 let gutter = gutter_width(rect.width, doc.lines.len());
+                let gutter = gutter + self.signs.fold_width(buffer_id, rect.width, gutter);
                 let text_width = rect.width.saturating_sub(gutter);
                 window.row = cursor_row;
                 window.col = cursor_col;
@@ -192,7 +193,9 @@ fn paint_pane(
         id,
         repaint_all,
     } = view;
-    let gutter = gutter_width(rect.width, doc.lines.len());
+    let base = gutter_width(rect.width, doc.lines.len());
+    let fold_width = signs.fold_width(buffer_id, rect.width, base);
+    let gutter = base + fold_width;
     let text_width = rect.width.saturating_sub(gutter);
     let geometry = (rect, scroll_row, scroll_col);
     let full = repaint_all
@@ -209,7 +212,7 @@ fn paint_pane(
         let line = doc.lines.get(index);
         let content = line.map(Vec::as_slice);
         let active = index == cursor_row && line.is_some();
-        let mut number = gutter_number(index, cursor_row, doc.lines.len(), gutter);
+        let mut number = gutter_number(index, cursor_row, doc.lines.len(), base);
         let diagnostic_color = diagnostics::gutter(diagnostics, index, &mut number);
         let old = cached_line.as_ref();
         let paint = full
@@ -223,6 +226,9 @@ fn paint_pane(
         }
         if gutter > 0 {
             queue!(output, MoveTo(rect.x as u16, y as u16),)?;
+            if fold_width > 0 {
+                signs.paint_fold(output, buffer_id, index)?;
+            }
             number_style.paint(output, &number, active, diagnostic_color)?;
             signs.paint(output, buffer_id, index)?;
         }

@@ -344,6 +344,7 @@ function r.emit(event, data)
 end
 
 r.buffer = {}
+function r.buffer.functions(id) return r._functions(id or r.buffer.current()) end
 function r.buffer.current() return r._context.current end
 function r.buffer.list()
   local result = {}
@@ -643,7 +644,7 @@ local function transaction(owners, callback)
 end
 
 function r._load_module(name, reload)
-  local bundled = { org=true, gitsigns = true, tree = true, toggleterm = true, lsp = true, mason = true, defaults = true }
+  local bundled = { folds=true, org=true, gitsigns = true, tree = true, toggleterm = true, lsp = true, mason = true, defaults = true }
   if bundled[name] then name = "vimacs." .. name end
   if not reload and package.loaded[name] then return package.loaded[name] end
   local prior = lifecycle[name]

@@ -95,3 +95,16 @@ Agenda and capture
 Type to filter, arrows to select, Enter to open, Ctrl+V/S for splits.
 Ctrl+D today, Ctrl+W week, Ctrl+A all, Ctrl+T cycles status.
 Dirty buffers stay unsaved. Use :w in the target buffer to save.
+
+Folds
+za toggles the enclosing function. zc closes it. zo opens it.
+zM folds all functions. zR opens all. Try :foldtoggle or :unfoldall.
+The triangle sits next to Git signs. j/k skip closed ranges.
+Function folding needs a Tree-sitter grammar (make parsers LANGS="rust").
+Editing clears code folds. In Org, use Tab and Shift+Tab.
+
+Words and sentences
+w/b move to word starts. W/B use whitespace only. Try 3w or 2B.
+e/E move to ends. ge/gE move to previous ends.
+( and ) jump between sentence starts. { and } find paragraph breaks.
+These motions also extend a Visual selection.

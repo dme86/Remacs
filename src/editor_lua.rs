@@ -66,7 +66,7 @@ impl Editor {
         }
     }
 
-    fn buffer_document(&self, id: u64) -> Option<&Document> {
+    pub(super) fn buffer_document(&self, id: u64) -> Option<&Document> {
         let index = self
             .buffer_ids
             .iter()
@@ -225,9 +225,27 @@ impl Editor {
                     Ok(result)
                 })?,
             )?;
+            api.set(
+                "_functions",
+                scope.create_function(|lua, id: u64| {
+                    let doc = self
+                        .buffer_document(id)
+                        .ok_or_else(|| mlua::Error::external("unknown buffer"))?;
+                    let rows = function_select::functions(doc).map_err(mlua::Error::external)?;
+                    let results = lua.create_table()?;
+                    for (i, (start, end)) in rows.into_iter().enumerate() {
+                        let entry = lua.create_table()?;
+                        entry.set("first", start + 1)?;
+                        entry.set("last", end + 1)?;
+                        results.set(i + 1, entry)?;
+                    }
+                    Ok(results)
+                })?,
+            )?;
             operation(&runtime)
         });
         // Do not leave an expired scoped callback reachable between dispatches.
+        api.set("_functions", Value::Nil)?;
         api.set("_snapshot", Value::Nil)?;
         api.set("_get_lines", Value::Nil)?;
         api.set("_get_range", Value::Nil)?;
@@ -646,6 +664,13 @@ impl Editor {
             .get::<Option<usize>>("page_height")?
             .unwrap_or(10)
             .max(1);
+        if let Some(motion) = motions::Motion::parse(name) {
+            self.doc.navigate(motion, count);
+            if self.mode.is_visual() {
+                self.update_visual_selection();
+            }
+            return Ok(());
+        }
         match name {
             "save" => {
                 let path = args
@@ -853,15 +878,6 @@ impl Editor {
                     self.doc.col = self.doc.col.saturating_sub(1);
                 }
             }
-            "word_forward" | "word_backward" => {
-                for _ in 0..count.min(100_000) {
-                    if name == "word_forward" {
-                        self.doc.word_forward();
-                    } else {
-                        self.doc.word_backward();
-                    }
-                }
-            }
             "first_line" | "last_line" => {
                 self.record_current_jump();
                 self.doc.row = explicit.map_or_else(
@@ -985,16 +1001,7 @@ impl Editor {
         if self.mode.is_visual()
             && matches!(
                 name,
-                "left"
-                    | "right"
-                    | "up"
-                    | "down"
-                    | "home"
-                    | "end"
-                    | "word_forward"
-                    | "word_backward"
-                    | "first_line"
-                    | "last_line"
+                "left" | "right" | "up" | "down" | "home" | "end" | "first_line" | "last_line"
             )
         {
             self.update_visual_selection();
@@ -1126,7 +1133,9 @@ impl Editor {
                     .get(id)
                     .is_some_and(|old| (old.row, old.col) != (value.row, value.col))
                 {
+                    let hidden = self.signs.hidden(*id, value.row);
                     self.emit_lua("cursor_move", |data| {
+                        data.set("hidden", hidden)?;
                         data.set("id", *id)?;
                         data.set("row", value.row + 1)?;
                         data.set("col", value.col + 1)

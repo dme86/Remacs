@@ -32,6 +32,10 @@ shows the sequence so far and the available next keys. Throughout this guide,
 | Insert mode | **`i`**, **`a`**, **`I`**, **`A`**, **`o`**, **`O`** |
 | Normal mode | **`Esc`** |
 | Move | **`h` / `j` / `k` / `l`**, arrows, **`w` / `b`**, optional count (e.g. **`5j`**, **`12k`**) |
+| Word starts / whitespace-delimited starts | **w / b** and **W / B** |
+| Next / previous word ends | **e / ge** and **E / gE** |
+| Previous / next sentence or paragraph | **( / )** and **{ / }** |
+| [Fold a function](code.md#fold-functions) | **za** toggle, **zc** close, **zo** open, **zM** close all, **zR** open all |
 | Search forward / backward | **`/`** / **`?`** then text and **Enter** |
 | Repeat search / reverse direction | **`n`** / **`N`**, optionally with a count like **`3n`** |
 | Replace on this line or throughout the buffer | **`:s/old/new/g`** or **`:%s/old/new/g`** |

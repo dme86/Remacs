@@ -414,22 +414,22 @@ impl PopupCache {
                     ResetColor
                 )?;
             } else {
-                // Paint the complete row before adding the colored PTY text.
-                // This removes remnants from the file tree or old TUI frames.
+                // The PTY uses the outer terminal's default background after
+                // SGR 0/49. Use that same default for gaps and trailing cells,
+                // keeping the popup theme confined to the frame.
                 queue!(
                     out,
                     MoveTo(rect.x, y),
                     SetBackgroundColor(BG),
                     SetForegroundColor(BORDER),
                     Print("│"),
-                    SetForegroundColor(Color::Reset),
+                    ResetColor,
                     Print(" ".repeat(interior)),
+                    SetBackgroundColor(BG),
                     SetForegroundColor(BORDER),
                     Print("│"),
                     ResetColor,
                     MoveTo(rect.x + 1, y),
-                    SetBackgroundColor(BG),
-                    SetForegroundColor(Color::Reset),
                     Print(&line),
                     ResetColor
                 )?;
@@ -591,6 +591,44 @@ mod tests {
             "overdrawn terminal line must be restored"
         );
         assert_eq!(popup.set_rect(None), Some(rect));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn popup_uses_one_default_background_across_tui_resets_and_empty_cells() {
+        crossterm::style::force_color_output(true);
+        let rect = popup_rect(100, 35).unwrap();
+        let mut session =
+            Session::spawn("/bin/sh", &std::env::temp_dir(), "test".into(), rect).unwrap();
+        session.waiting = false;
+        session
+            .parser
+            .process(b"\x1b[32mFiles\x1b[0m plain\x1b[2;5H\x1b[44mDiff\x1b[49m end\x1b[4;20Hx");
+        let mut frame = Vec::new();
+        PopupCache::default()
+            .paint(&mut frame, rect, &session)
+            .unwrap();
+        let mut outer = vt100::Parser::new(
+            NonZeroU16::new(40).unwrap(),
+            NonZeroU16::new(110).unwrap(),
+            0,
+        );
+        outer.process(&frame);
+        let (height, width) = rect.inner();
+        for row in 0..height {
+            for col in 0..width {
+                let expected = session.parser.screen().cell(row, col).unwrap();
+                let actual = outer
+                    .screen()
+                    .cell(rect.y + 1 + row, rect.x + 1 + col)
+                    .unwrap();
+                assert_eq!(
+                    actual.bgcolor(),
+                    expected.bgcolor(),
+                    "row {row}, column {col}"
+                );
+            }
+        }
     }
 
     #[test]

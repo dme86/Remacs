@@ -348,8 +348,7 @@ pub fn cursor_context(doc: &Document) -> Option<(&'static str, bool)> {
     Some((kind, inside))
 }
 
-/// Find the *innermost* function surrounding the cursor.
-pub fn around_function(doc: &Document) -> Result<Option<TextRange>, String> {
+fn parse_functions(doc: &Document) -> Result<(String, tree_sitter::Tree), String> {
     let Some(path) = doc.path.as_ref() else {
         return Err("Function selection needs a filename to detect the language".into());
     };
@@ -368,9 +367,6 @@ pub fn around_function(doc: &Document) -> Result<Option<TextRange>, String> {
     if source.len() > 12 * 1024 * 1024 {
         return Err("Function selection is limited to files up to 12 MiB for now".into());
     }
-    if source.is_empty() {
-        return Ok(None);
-    }
     let mut parser = Parser::new();
     parser
         .set_language(&language)
@@ -378,6 +374,44 @@ pub fn around_function(doc: &Document) -> Result<Option<TextRange>, String> {
     let tree = parser
         .parse(&source, None)
         .ok_or_else(|| "Tree-sitter could not parse the document".to_string())?;
+    Ok((source, tree))
+}
+
+// Walk in source order without recursing on deeply nested syntax.
+pub fn functions(doc: &Document) -> Result<Vec<(usize, usize)>, String> {
+    let (_, tree) = parse_functions(doc)?;
+    let mut cursor = tree.walk();
+    let mut ranges = Vec::new();
+    loop {
+        let node = cursor.node();
+        if function_kind(node.kind()) && !node.has_error() {
+            let decl = selection_node(node).unwrap_or(node);
+            let start = decl.start_position().row;
+            let end = decl.end_position();
+            ranges.push((
+                start,
+                end.row
+                    .saturating_sub(usize::from(end.column == 0))
+                    .max(start),
+            ));
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return Ok(ranges);
+            }
+        }
+    }
+}
+
+/// Find the *innermost* function surrounding the cursor.
+pub fn around_function(doc: &Document) -> Result<Option<TextRange>, String> {
+    let (source, tree) = parse_functions(doc)?;
+    if source.is_empty() {
+        return Ok(None);
+    }
     let byte = byte_offset(doc).min(source.len().saturating_sub(1));
     let root = tree.root_node();
     let node = root.descendant_for_byte_range(byte, byte + 1);
